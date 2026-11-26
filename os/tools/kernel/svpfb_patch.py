@@ -63,6 +63,20 @@ for o in (OLD3, OLD4):
     if text.count(o) != 1:
         sys.exit(f"svpfb_patch: flipped-mode anchor not found once: {o!r}")
 text = text.replace(OLD3, NEW3).replace(OLD4, NEW4)
+# DFC QUEUE ORDER (2026-11-26): Create() gives iPowerUpDfc / iPowerDownDfc / iMsgQ the queue iDfcQ while it is still
+# NULL -- the extension entry creates it only after Create() returns. The first DPowerManager::PowerDown (an SSM
+# shutdown) then queued iPowerDownDfc on no queue and TDfc::DoEnque read 0x48 off NULL (seen on the 64-bit build).
+# The queue is made first; the entry's own DfcQCreate runs only if none exists.
+OLD5 = "\tiPowerUpDfc.SetDfcQ(iDfcQ);\n"
+NEW5 = ("\tif (!iDfcQ)\t// OURS: the queue before the DFCs that use it (the entry made it after Create())\n"
+        "\t\t{\n\t\tr = Kern::DfcQCreate(iDfcQ, 29, &KLitLcd);\n\t\tif (r != KErrNone)\n\t\t\treturn r;\n\t\t}\n"
+        "\tiPowerUpDfc.SetDfcQ(iDfcQ);\n")
+OLD6 = "\t\tTInt r = Kern::DfcQCreate(pH->iDfcQ, 29 , &KLitLcd);\n"
+NEW6 = "\t\tTInt r = pH->iDfcQ ? KErrNone : Kern::DfcQCreate(pH->iDfcQ, 29 , &KLitLcd);\t// OURS: made in Create()\n"
+for o in (OLD5, OLD6):
+    if text.count(o) != 1:
+        sys.exit(f"svpfb_patch: DFC queue anchor not found once: {o!r}")
+text = text.replace(OLD5, NEW5).replace(OLD6, NEW6)
 text = PITCH_DEF + text
 os.makedirs(OUT, exist_ok=True)
 with open(os.path.join(OUT, "svpframebuffer.cpp"), "w", encoding="latin-1", newline="\n") as f:
