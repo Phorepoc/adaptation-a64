@@ -63,6 +63,18 @@ for o in (OLD3, OLD4):
     if text.count(o) != 1:
         sys.exit(f"svpfb_patch: flipped-mode anchor not found once: {o!r}")
 text = text.replace(OLD3, NEW3).replace(OLD4, NEW4)
+# DFC QUEUE ORDER (2026-11-26): Create() gives iPowerUpDfc / iPowerDownDfc / iMsgQ the queue iDfcQ while it is still
+# NULL -- the extension entry creates it only after Create() returns. The first DPowerManager::PowerDown (an SSM
+# shutdown) then queued iPowerDownDfc on no queue and TDfc::DoEnque read 0x48 off NULL (seen on the 64-bit build).
+# Once the entry has made the queue, only the two power DFCs are given it. iMsgQ keeps the original order: creating the
+# queue inside Create() (first try) made iMsgQ live at boot and changed the display bring-up -- an EWSRV thread then
+# died KERN-EXEC 0 after libEGL init on the PinePhone (CI variant boots 3296, 3299; v0.14.7 clean in 3298, 3301, 3302).
+OLD6 = "\t\tTInt r = Kern::DfcQCreate(pH->iDfcQ, 29 , &KLitLcd);\n"
+NEW6 = (OLD6 + "\t\tif (r == KErrNone)\t// OURS: the power DFCs got a NULL queue in Create()\n"
+        "\t\t\t{\n\t\t\tpH->iPowerUpDfc.SetDfcQ(pH->iDfcQ);\n\t\t\tpH->iPowerDownDfc.SetDfcQ(pH->iDfcQ);\n\t\t\t}\n")
+if text.count(OLD6) != 1:
+    sys.exit(f"svpfb_patch: DFC queue anchor not found once: {OLD6!r}")
+text = text.replace(OLD6, NEW6)
 text = PITCH_DEF + text
 os.makedirs(OUT, exist_ok=True)
 with open(os.path.join(OUT, "svpframebuffer.cpp"), "w", encoding="latin-1", newline="\n") as f:
