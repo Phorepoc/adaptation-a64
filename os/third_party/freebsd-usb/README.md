@@ -3,7 +3,9 @@
 FreeBSD USB host sources for the A64 USB1 host port: the USB core, the EHCI and OHCI controller drivers, the Allwinner
 USB PHY, and FreeBSD's own kernel shim for running the USB stack outside the FreeBSD kernel (`stand/kshim`, used by
 FreeBSD's `stand/usb`), imported unmodified. Each file keeps its own licence header (BSD-2-Clause; `usb_pf.h` and the `sys/sys`
-headers BSD-3-Clause).
+headers BSD-3-Clause), except `sys/dev/usb/serial/uftdi_reg.h`: upstream it carries only its authors' notice (from
+NetBSD, no licence text); it is distributed under the FreeBSD source tree's terms, as upstream. The licence lint skips
+the files listed in SHA256SUMS (unmodified imports, verified by `check.sh`).
 
 Pin: https://github.com/freebsd/freebsd-src commit 043d6753ca7c1c1e3ffa09a9f953f0df50d3a22e (main, 2026-11-13).
 
