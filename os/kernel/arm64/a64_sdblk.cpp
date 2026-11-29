@@ -199,6 +199,17 @@ static void SdBlkInit()
 	S.iStart = KC64Start; S.iSectors = KC64Sectors;
 	WriteLo = S.iStart; WriteHi = S.iStart + S.iSectors;
 	Kern::Printf(SDBLK_NAME "C: = sectors %x + %x", S.iStart, S.iSectors);
+#ifdef A64SD_C_ERASE
+	// a test image that starts from an empty C:: zero the window's first A64SD_C_ERASE sectors (boot sector, FSInfo,
+	// backup boot sector, start of the FAT), inside the write guard; the first mount then fails and ESTART formats it
+	{
+	static TUint32 zero[128 * 8];
+	TBool ok = ETrue;
+	for (TUint s = 0; ok && s < (TUint)(A64SD_C_ERASE); s += 8)
+		ok = SdWrite(S.iStart + s, 8, zero);
+	Kern::Printf(SDBLK_NAME "C: erased (first %d sectors): %s", (TInt)(A64SD_C_ERASE), ok ? "ok" : "FAILED");
+	}
+#endif
 #else
 	TUint32 mbr[128];
 	if (!SdRead(0, 1, mbr)) { Kern::Printf(SDBLK_NAME "MBR read FAILED -- no medium"); return; }
