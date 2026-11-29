@@ -12,6 +12,9 @@ Nothing here is specific to one device, so any A64 board can use it. A board rep
 os/src/phorepoc-arm/a64/    the chip's drivers
 os/src/phorepoc-arm/mali/   the Mali-400 GPU kernel driver
 os/src/phorepoc-arm/vde/    the video decoder driver
+os/kernel/arm64/            the chip's part of a 64-bit (AArch64 LP64) board layer for adaptation-arm64: the board
+                            header part (a64_aboot.h: UART0, the GIC-400, WDOG0, the SD log), the bootstrap hooks
+                            (soc_boot.inc), the SD block driver (a64_sdblk.cpp) and the board.env fragment
 os/src/<component>/         programs and tests that use these drivers (phevdec, phecam, phfs, ssya64 and others)
 registry/components_a64.py  the components this repository adds
 ```

@@ -1,0 +1,161 @@
+/* Copyright The Phorepoc Authors
+ * SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-or-later */
+
+// a64_aboot.h -- the Allwinner A64 part of an arm64 board header (adaptation-arm64 board/aboot.cpp, PHE_ABOOT_BOARD):
+// UART0 + the RAM log the SD log writes out (a64_hw.h), the crumb page, the GIC-400 and the trial watchdog (WDOG0) at
+// the A64's fixed addresses, PSCI reset. Only SoC facts: the board header that includes it defines the board's
+//   A64_RAM_BASE, A64_RAM_TOP   the DRAM fitted (the SoC decodes DRAM from PA 1 GB; how much is fitted is the board's)
+//   A64_CRUMB_PA                the breadcrumb page (a RAM page above A64_RAM_TOP that survives a reset)
+//   A64_SDLOG_SECTOR            where the SD log goes on the board's card layout
+// and optionally A64_WDOG_FEED_MS (how long the tick feeds WDOG0, default 60 s) and BOARD_ROM_LIST_MAX.
+// Provenance: basis: the A64 user manual (UART, SMHC, WDOG, the GIC-400 addresses); adaptation-a64 a64_glue.cpp (the
+//   32-bit A64 board: the watchdog kick, the SD log). derived: new code (Phorepoc).
+#if !defined(A64_RAM_BASE) || !defined(A64_RAM_TOP) || !defined(A64_CRUMB_PA) || !defined(A64_SDLOG_SECTOR)
+#error "a64_aboot.h: the board header defines A64_RAM_BASE, A64_RAM_TOP, A64_CRUMB_PA and A64_SDLOG_SECTOR first"
+#endif
+// the crumb page's VA once the kernel's tables run: a page of the primary I/O region (KBoardMaps below)
+#define A64_CRUMB_KVA (KVA_OFF + 0x3FFFF000UL)
+
+static u64 gCrumbVa = PA2VA(A64_CRUMB_PA);	// the bootstrap's map (soc_boot.inc: PA 2-3 GB); then A64_CRUMB_KVA
+#define A64_CRUMB_VA gCrumbVa
+#include "a64_hw.h"
+
+// the print lock's owner at crumb page + 0xF0 ('PLCK', cpu, caller lo, the text's first 3 bytes): a stopped system's
+// last print, whoever held it
+static inline void BoardPrintEnter(const char* s, u64 aCaller)
+	{
+	u64 cpu; __asm__ __volatile__("mrs %0, mpidr_el1" : "=r"(cpu));
+	volatile u32* o = (volatile u32*)(gCrumbVa + 0xF0);
+	o[0] = 0x4B434C50; o[1] = (u32)(cpu & 0xFF); o[2] = (u32)aCaller;
+	o[3] = (u32)(u8)s[0] | (u32)(u8)(s[0] ? s[1] : 0) << 8 | (u32)(u8)(s[0] && s[1] ? s[2] : 0) << 16;
+	__asm__ __volatile__("dsb sy; dc civac, %0; dsb sy" : : "r"(o) : "memory");
+	}
+
+static inline void BoardPrintLeave()
+	{
+	volatile u32* o = (volatile u32*)(gCrumbVa + 0xF0); o[1] |= 0x100;	// (released)
+	__asm__ __volatile__("dsb sy; dc civac, %0; dsb sy" : : "r"(o) : "memory");
+	}
+
+// the SD controller is shared with the block driver (a64_sdblk.cpp, thread context, any core): it holds this around
+// each transfer; a flush (the tick ISR) only try-takes it and skips that flush while the driver is mid-transfer (a
+// flush cutting into a transfer left the card busy, and a busy card sends the boot ROM past the SD card)
+extern "C" { volatile TUint64 gA64SdOwner; }
+// the block driver's traffic, kept on the crumb page (+ 0x100, survives the reset): 'SDTR', reads, writes, the last
+// transfer's direction / sector / count, the tick it started at, the tick it ended at
+extern "C" void A64SdTraffic(TUint aWrite, TUint aSector, TUint aCount, TUint aDone)
+	{
+	volatile u32* c = (volatile u32*)(gCrumbVa + 0x100);
+	static TBool fresh;		// (this boot's counts: the area keeps the previous boot's)
+	if (!fresh) { fresh = TRUE; c[0] = 0x52544453; c[1] = c[2] = c[7] = 0; }
+	if (!aDone) { ++c[1 + (aWrite ? 1 : 0)]; c[3] = aWrite; c[4] = aSector; c[5] = aCount; c[6] = (u32)gTicks; }
+	else c[7] = (u32)gTicks;
+	__asm__ __volatile__("dsb sy; dc civac, %0; dsb sy" : : "r"(c) : "memory");
+	}
+static void Flush()
+	{
+	static TInt skipped;
+	if (__atomic_exchange_n(&gA64SdOwner, 1, __ATOMIC_ACQUIRE))
+		{
+		// 5 skipped flushes in a row (5 s, the tick flushes every 1 s) = the driver never gave the controller back
+		// -> take it over, say so
+		if (++skipped < 5)
+			return;
+		kputs("[sdlog] SD controller held for 5 flushes: taken over\n");
+		}
+	skipped = 0;
+	a64_crumb(0x30, gLogLen); a64_crumb(sd_log_flush() ? 0x31 : 0x3F, gLogLen);
+	__atomic_store_n(&gA64SdOwner, 0, __ATOMIC_RELEASE);
+	}
+
+#ifdef A64_EARLY_FLUSH
+// A64_EARLY_FLUSH (debug): until the first ticks, every log line goes to the SD log at once -- a hang inside
+// KernelMain (before the tick's flushes) otherwise leaves nothing on the card
+static volatile TBool gTickRunning;
+static void EarlyFlush() { if (!gTickRunning) Flush(); }
+#else
+static void EarlyFlush() {}
+#endif
+
+static inline void BoardStartTick() {}
+
+static inline void BoardTickEarly(TSubScheduler& ss, u64 t, const u64* aFrame)
+	{
+	// where each core was: a ring of its last 16 ticks at crumb page + 0x200 + 0x200 x cpu, each entry 16 bytes =
+	// tick, ELR (low 32 bits), interrupted x30 (low 32), the current thread (low 32); word 0 of the slot after the
+	// ring = the next index. Survives the reset.
+	const TInt c = ss.iCpuNum & 3;
+	volatile u32* base = (volatile u32*)(gCrumbVa + 0x200 + 0x200 * c);
+	const u32 i = base[64] & 15;
+	volatile u32* w = base + 4 * i;
+	w[0] = (u32)t; w[1] = (u32)aFrame[31]; w[2] = (u32)aFrame[30]; w[3] = (u32)(TUint64)ss.iCurrentThread;
+	base[64] = i + 1;
+	__asm__ __volatile__("dsb sy; dc civac, %0; dc civac, %1; dsb sy" : : "r"(w), "r"(base + 64) : "memory");
+	}
+
+static inline void BoardTickNote()
+	{
+	if (gUartDead) kputs(" [UART0 stopped answering: RAM log only]");
+	}
+
+static inline void BoardTickLate(u64 t)
+	{
+	// the trial watchdog (WDOG0, CTRL at 0x01C20CB0: 0xA57 << 1 | 1 restarts its ~16 s count, as the 32-bit board's
+	// WdogKick): fed every 2 s while the tick runs, up to A64_WDOG_FEED_MS -- a hang still resets, and a trial image
+	// returns to the loader's default by then. The SD log is flushed every second over the same window.
+#ifndef A64_WDOG_FEED_MS
+#define A64_WDOG_FEED_MS 60000
+#endif
+#ifdef A64_EARLY_FLUSH
+	if (t >= 5000) gTickRunning = TRUE;	// (the per-line flush also covers the first 5 s of kernel init)
+#endif
+	if ((t % 2000) == 0 && t < A64_WDOG_FEED_MS)
+		*(volatile u32*)PA2VA(0x01C20CB0UL) = (0xA57u << 1) | 1u;
+	// the last flush ends >= 3 s before the earliest reset (last feed at FEED_MS - 2000, + the ~16 s count): a reset in
+	// the middle of an SD write leaves the card busy, and the boot ROM then skips the SD card
+	if ((t % 1000) == 0 && t <= A64_WDOG_FEED_MS + 10000) Flush();
+	}
+
+static void BoardSafeReset()
+	{
+	sd_wait_clear(0x3C, 1u << 9);		// SMHC STATUS.CARD_DATA_BUSY, bounded (2 s)
+	sd_wait_clear(0x3C, 1u << 9);
+	{ register u64 r0 __asm__("x0") = 0x84000009UL; __asm__ __volatile__("smc #0" : "+r"(r0) : : "memory"); }	// PSCI SYSTEM_RESET
+	}
+
+static inline void BoardEarlyInit()
+	{
+	// a raw image carries no .bss and DRAM is not zero (bootstrap/link.ld: after the live tables)
+	extern char __bss_zero_start[], __bss_zero_end[];
+	for (volatile char* p = __bss_zero_start; p < __bss_zero_end; ++p) *p = 0;
+	}
+
+static void BoardPlatform(u64 dtb_pa, u64& ramBase, u64& ramTop)
+	{
+	// no DTB from the loader: the board's fixed DRAM, the A64's GIC-400
+	(void)dtb_pa;
+	a64_crumb(0x40, 0);
+	ramBase = A64_RAM_BASE; ramTop = A64_RAM_TOP;
+	Trace("A64 RAM base", ramBase); Trace("A64 RAM top", ramTop);
+	gicd = (volatile u8*)PA2VA(0x01C81000UL); gicc = (volatile u8*)PA2VA(0x01C82000UL);
+	}
+
+static const SBoardMap KBoardMaps[] =
+	{
+	{ PA2VA(0x01C0F000UL), 0x01C0F000UL, KPageSize, 0 },		// SMHC0 (the SD log, the block driver)
+	{ PA2VA(0x01C20000UL), 0x01C20000UL, KPageSize, 0 },		// CCU + PIO + WDOG0
+	{ PA2VA(0x01C28000UL), 0x01C28000UL, KPageSize, 0 },		// UART0
+	{ PA2VA(0x01C81000UL), 0x01C81000UL, 2 * KPageSize, 0 },	// GICD + GICC
+	{ A64_CRUMB_KVA, A64_CRUMB_PA, KPageSize, 1 },			// the crumb page (RAM)
+	};
+
+static inline void BoardOnKernelTables()
+	{
+	gCrumbVa = A64_CRUMB_KVA;	// first: any print may flush the SD log (A64_EARLY_FLUSH), which writes a crumb
+	a64_crumb(0x41, 0);
+	}
+
+static inline void BoardEnterKernel()
+	{
+	a64_crumb(0x42, 0);
+	}
