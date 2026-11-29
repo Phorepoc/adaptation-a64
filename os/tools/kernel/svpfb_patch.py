@@ -30,8 +30,8 @@ if text.count(OLD2) != 1:
 # ROW PITCH (2026-10-22): the phone display (BOARD=a64) uses the real phones' framebuffer row pitch, 64-byte aligned
 # (360 px -> 368 px = 1472 bytes): the games written for S60 5.2+ hard-code it and write the screen memory directly
 # (SkyForce Reloaded: UserSvr::ScreenInfo). iSize, iOffsetBetweenLines and the specified-mode info all use it. The QEMU virt
-# board (ramfb, stride width*4) keeps width*4.
-PITCH_DEF = ("#ifdef __A64__\n#define PHFB_PITCH(w) ((((w)*4)+63)&~63)\n#else\n#define PHFB_PITCH(w) ((w)*4)\n#endif\n")
+# board (ramfb, stride width*4) keeps width*4. PHE_A64 = the 64-bit A64 kernel, whose a64_display.cpp scans the same pitch.
+PITCH_DEF = ("#if defined(__A64__) || defined(PHE_A64)\n#define PHFB_PITCH(w) ((((w)*4)+63)&~63)\n#else\n#define PHFB_PITCH(w) ((w)*4)\n#endif\n")
 for old, new in (("iVideoInfo.iSizeInPixels.iWidth*4; //Offset depends on width of framebuffer",
                   "PHFB_PITCH(iVideoInfo.iSizeInPixels.iWidth); //Offset depends on width of framebuffer"),
                  ("iSize = 4*width*height; //*4 as 32bits per pixel", "iSize = PHFB_PITCH(width)*height;"),
@@ -75,6 +75,20 @@ NEW6 = (OLD6 + "\t\tif (r == KErrNone)\t// OURS: the power DFCs got a NULL queue
 if text.count(OLD6) != 1:
     sys.exit(f"svpfb_patch: DFC queue anchor not found once: {OLD6!r}")
 text = text.replace(OLD6, NEW6)
+# POINTER-SIZED CASTS: the driver narrows its video addresses and the HAL handler's TAny* arguments straight to TInt /
+# TBool, which an LP64 compiler refuses. Through TLinAddr first: the same value (a user address is a 32-bit offset in
+# the LP64 user ABI; the arguments are small integers). On the 32-bit kernel TLinAddr is 32 bits wide, so the casts
+# change nothing there.
+for old, new in (("iVideoInfo.iVideoAddress = (TInt)pV;", "iVideoInfo.iVideoAddress = (TInt)(TLinAddr)pV;"),
+                 ("iSecureVideoInfo.iVideoAddress = (TInt)pV2;", "iSecureVideoInfo.iVideoAddress = (TInt)(TLinAddr)pV2;"),
+                 ("iWsSwitchOnScreen=(TBool)a1;", "iWsSwitchOnScreen=(TBool)(TLinAddr)a1;"),
+                 ("SetDisplayMode((TInt)a1);", "SetDisplayMode((TInt)(TLinAddr)a1);"),
+                 ("if((TBool)a1)", "if((TBool)(TLinAddr)a1)"),
+                 ("GetCurrentDisplayModeInfo(vPckg(), (TBool)a2);", "GetCurrentDisplayModeInfo(vPckg(), (TBool)(TLinAddr)a2);"),
+                 ("SwitchDisplay((TBool)a1);", "SwitchDisplay((TBool)(TLinAddr)a1);")):
+    if text.count(old) != 1:
+        sys.exit(f"svpfb_patch: cast line not found once: {old!r}")
+    text = text.replace(old, new)
 text = PITCH_DEF + text
 os.makedirs(OUT, exist_ok=True)
 with open(os.path.join(OUT, "svpframebuffer.cpp"), "w", encoding="latin-1", newline="\n") as f:
