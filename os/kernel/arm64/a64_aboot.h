@@ -8,11 +8,17 @@
 //   A64_CRUMB_PA                the breadcrumb page (a RAM page above A64_RAM_TOP that survives a reset)
 //   A64_SDLOG_SECTOR            where the SD log goes on the board's card layout
 // and optionally A64_WDOG_FEED_MS (how long the tick feeds WDOG0, default 60 s) and BOARD_ROM_LIST_MAX.
+// The RAM size: A64_RAM_TOP is the board's default and ceiling; a board whose loader stores boot.cmd's RAM word
+// {'PHRM', MB} in the image (its board.env BOOTCFG_OFF -> PHE_BOOTCFG_OFF, the word at __bootcfg) gets the user's
+// setting, validated as the 32-bit bootstrap's GetRamMb (a64.s): a multiple of 256 MB from 512 to 2816, else the
+// default.
 // Provenance: basis: the A64 user manual (UART, SMHC, WDOG, the GIC-400 addresses); adaptation-a64 a64_glue.cpp (the
 //   32-bit A64 board: the watchdog kick, the SD log). derived: new code (Phorepoc).
 #if !defined(A64_RAM_BASE) || !defined(A64_RAM_TOP) || !defined(A64_CRUMB_PA) || !defined(A64_SDLOG_SECTOR)
 #error "a64_aboot.h: the board header defines A64_RAM_BASE, A64_RAM_TOP, A64_CRUMB_PA and A64_SDLOG_SECTOR first"
 #endif
+// PSCI: TF-A on the A64 takes SMC (adaptation-arm64 board/psci.h)
+#define BOARD_PSCI_CONDUIT EPsciSmc
 // the crumb page's VA once the kernel's tables run: a page of the primary I/O region (KBoardMaps below)
 #define A64_CRUMB_KVA (KVA_OFF + 0x3FFFF000UL)
 
@@ -120,7 +126,7 @@ static void BoardSafeReset()
 	{
 	sd_wait_clear(0x3C, 1u << 9);		// SMHC STATUS.CARD_DATA_BUSY, bounded (2 s)
 	sd_wait_clear(0x3C, 1u << 9);
-	{ register u64 r0 __asm__("x0") = 0x84000009UL; __asm__ __volatile__("smc #0" : "+r"(r0) : : "memory"); }	// PSCI SYSTEM_RESET
+	PsciCall(KPsciSystemReset);
 	}
 
 static inline void BoardEarlyInit()
@@ -132,10 +138,27 @@ static inline void BoardEarlyInit()
 
 static void BoardPlatform(u64 dtb_pa, u64& ramBase, u64& ramTop)
 	{
-	// no DTB from the loader: the board's fixed DRAM, the A64's GIC-400
+	// no DTB from the loader: the board's DRAM, the A64's GIC-400
 	(void)dtb_pa;
 	a64_crumb(0x40, 0);
 	ramBase = A64_RAM_BASE; ramTop = A64_RAM_TOP;
+#ifdef PHE_BOOTCFG_OFF
+	{	// boot.cmd's RAM word (the user's boot config on the card), written at __bootcfg with the caches off
+	extern char __bootcfg[];
+	const volatile u32* w = (const volatile u32*)__bootcfg;
+	const u32 magic = w[0], mb = w[1];
+	if (magic == 0x4D524850)	// 'PHRM'
+		{
+		const TBool ok = !(mb & 0xFF) && mb >= 512 && mb <= 2816;
+		const u64 top = ramBase + ((u64)mb << 20);
+		if (ok && top < ramTop)
+			ramTop = top;
+		Trace("A64 boot config RAM MB", mb);
+		if (!ok) kputs("  [aboot] the boot config's RAM size is not a multiple of 256 MB in 512..2816: the default\n");
+		else if (top > ramTop) kputs("  [aboot] the boot config's RAM size is above the board's ceiling: the ceiling\n");
+		}
+	}
+#endif
 	Trace("A64 RAM base", ramBase); Trace("A64 RAM top", ramTop);
 	gicd = (volatile u8*)PA2VA(0x01C81000UL); gicc = (volatile u8*)PA2VA(0x01C82000UL);
 	}
