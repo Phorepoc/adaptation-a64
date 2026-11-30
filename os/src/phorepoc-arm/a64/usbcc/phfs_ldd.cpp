@@ -155,7 +155,7 @@ TInt DPhFsChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 	{
 	if (aReqNo == KMaxTInt)
 		{	// cancel
-		if (!iCapture && ((TUint)a1 & (1u << RPhFs::ERequestGet)) && iGetReq->IsReady())
+		if (!iCapture && ((TUint)(TLinAddr)a1 & (1u << RPhFs::ERequestGet)) && iGetReq->IsReady())
 			{
 			Kern::MutexWait(*TheMutex);
 			iGetDes = NULL;
@@ -180,7 +180,7 @@ TInt DPhFsChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 		return KErrNone;
 		}
 	if (iCapture)
-		return aReqNo == RPhFsCapture::EControlCapture ? Capture(a1, (TBool)(TInt)a2) : KErrNotSupported;
+		return aReqNo == RPhFsCapture::EControlCapture ? Capture(a1, (TBool)(TLinAddr)a2) : KErrNotSupported;
 	if (aReqNo != RPhFs::EControlReply)
 		return KErrNotSupported;
 	TInt max = 0;

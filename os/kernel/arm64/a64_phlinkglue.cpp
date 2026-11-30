@@ -3,8 +3,8 @@
 
 // a64_phlinkglue.cpp -- the arm64 kernel's side of the debug link (A64_USB=1): the hooks the 32-bit a64_glue.cpp gives
 // phlink.cpp, and its start. In this first step the link carries the log, the screen (a64_display.cpp's
-// A64DisplayCaptureSource) and the R and D commands; slot upload, the profiler, hotspots and the file
-// service answer KErrNotSupported until they are ported.
+// A64DisplayCaptureSource) and the R and D commands; slot upload, the profiler and hotspots
+// answer KErrNotSupported until they are ported. The file service is phfs_ldd.cpp (board.env).
 // Provenance: basis: adaptation-a64 os/src/phorepoc-arm/a64/specific/a64_glue.cpp (the 32-bit hooks). derived: new
 //   code (Phorepoc).
 #include <kernel/kern_priv.h>
@@ -74,8 +74,6 @@ extern "C" void A64ThreadDump()
 	NKern::ThreadLeaveCS();
 	Kern::Printf("[dump] ===== end =====");
 	}
-extern "C" TInt PhFsSubmit(TInt, const TUint8*, TInt) { return KErrNotSupported; }
-extern "C" void PhFsInstall() {}
 
 // the start (a64_dispglue.cpp Arm64StartInput, after the display): the USB device controller under the USB client
 // PIL, then the CDC ACM debug link
