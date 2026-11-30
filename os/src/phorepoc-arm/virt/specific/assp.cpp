@@ -318,9 +318,24 @@ EXPORT_C TMachineStartupType Syborg::StartupReason()
 	return EStartupColdReset;
 }
 
+#ifdef __A64__
+// PHOREPOC A64: every boot is a cold start, and the kernel's default initial-time handler ignores the hardware clock on
+// a cold start; the battery-backed RTC keeps the time across boots, so it is asked regardless (KErrNotReady from the
+// hook = never set: the kernel then uses the ROM timestamp)
+extern "C" TInt Arm64BoardRtcRead(TInt& aSecondsFrom2000);		// a64_rtc.cpp
+static TInt A64InitialTime()
+{
+	TInt s;
+	return Arm64BoardRtcRead(s) == KErrNone ? s : KErrCorrupt;
+}
+#endif
+
 EXPORT_C void Syborg::Init1()
 {
 	__DEBUG_PRINT("Syborg::Init1()");
+#ifdef __A64__
+	Kern::SetInitialTimeHandler(A64InitialTime);
+#endif
 
 	// Enable the CLCD in the System registers
 	SyborgInterrupt::Init1();
