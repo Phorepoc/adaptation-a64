@@ -62,6 +62,21 @@ static int sd_wait_clear(u32 off, u32 mask)
 	while (counter() < end) if (!(SD(off) & mask)) return 1;
 	return 0;
 	}
+/* the reset's last resort, when a block-driver transfer is frozen open (its CPU stopped mid CMD25/CMD18: no auto
+   CMD12 will come): end it as Linux sunxi-mmc's sunxi_mmc_send_manual_stop does -- FIFO + DMA reset, then CMD12
+   (START | RESP_EXPIRE | STOP_ABORT_CMD | CHECK_RESPONSE_CRC, arg 0, no WAIT_PRE_OVER) and its command-done; the
+   caller then waits for the card to leave busy (R1b) */
+static void sd_stop_open_transfer()
+	{
+	SD(0x00) |= (1u << 1) | (1u << 2);							/* GCTL: FIFO + DMA reset */
+	sd_wait_clear(0x00, (1u << 1) | (1u << 2));
+	SD(0x38) = 0xFFFFFFFFu;										/* RINT */
+	SD(0x1C) = 0;
+	SD(0x18) = (1u << 31) | (1u << 14) | (1u << 8) | (1u << 6) | 12;
+	const u64 end = counter() + cntfrq() * 2;
+	while (counter() < end && !(SD(0x38) & ((1u << 2) | 0xBBC2u))) {}	/* command done, or an error */
+	SD(0x38) = 0xFFFFFFFFu;
+	}
 static int sd_write(u32 sector, const u32* data)
 	{
 	const u32 RINT_ERRORS = 0xBBC2u | (1u << 10), DONE = (1u << 2) | (1u << 3);

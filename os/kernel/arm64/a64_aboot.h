@@ -77,10 +77,10 @@ static void Flush()
 			{
 			WdogFeed();
 			u64 t; __asm__ __volatile__("isb; mrs %0, cntpct_el0" : "=r"(t));
-			if (t - t0 > cntfrq() * 5)
-				{	// the driver never gave it back: no log write (it may be mid-transfer); the reset still waits for
-					// the card to go idle (BoardSafeReset)
-				kputs("[sdlog] SD controller still held after 5 s: no final flush\n");
+			if (t - t0 > cntfrq() * 8)
+				{	// the driver never gave it back (a write + its retry end within ~6 s): no log write; the reset
+					// ends the frozen transfer first (BoardSafeReset)
+				kputs("[sdlog] SD controller still held after 8 s: no final flush\n");
 				return;
 				}
 			}
@@ -233,13 +233,34 @@ static inline void BoardTickLate(u64 t)
 
 static void BoardSafeReset()
 	{
-	// our own reset, never the watchdog's, and only with the card idle: the controller is taken (no new transfer can
-	// start), the watchdog fed while SMHC STATUS.CARD_DATA_BUSY clears (bounded, 2 s each)
-	if (!gSdFinal && !__atomic_exchange_n(&gA64SdOwner, 1, __ATOMIC_ACQUIRE)) gSdFinal = TRUE;
+	// our own reset, never the watchdog's, and NEVER over an open transfer (a card left mid-transfer sends the boot ROM
+	// past the SD card: Mobian, five times by 2026-11-30). 1. the controller is taken, waiting (watchdog fed) up to 8 s:
+	// a block-driver write with its retry ends within ~6 s on any core still running. 2. still held = its transfer is
+	// frozen open (its CPU stopped: a crash in an interrupt on that CPU, or this very tick ISR on top of it): end it
+	// ourselves (sd_stop_open_transfer: the manual CMD12). 3. the card idle (STATUS.CARD_DATA_BUSY clear), then reset.
+	if (!gSdFinal)
+		{
+		u64 t0; __asm__ __volatile__("isb; mrs %0, cntpct_el0" : "=r"(t0));
+		for (;;)
+			{
+			if (!__atomic_exchange_n(&gA64SdOwner, 1, __ATOMIC_ACQUIRE)) { gSdFinal = TRUE; break; }
+			WdogFeed();
+			u64 t; __asm__ __volatile__("isb; mrs %0, cntpct_el0" : "=r"(t));
+			if (t - t0 > cntfrq() * 8)
+				{
+				kputs("[sdlog] SD controller held 8 s at the reset: stopping its open transfer (CMD12)\n");
+				gSdFinal = TRUE;		// (taken over: the frozen holder never runs again before the reset)
+				sd_stop_open_transfer();
+				break;
+				}
+			}
+		}
+	for (int i = 0; i < 4; ++i)		// up to 8 s of card busy (an R1b stop, a long program), the watchdog fed per 2 s
+		{
+		WdogFeed();
+		if (sd_wait_clear(0x3C, 1u << 9)) break;
+		}
 	WdogFeed();
-	sd_wait_clear(0x3C, 1u << 9);
-	WdogFeed();
-	sd_wait_clear(0x3C, 1u << 9);
 	PsciCall(KPsciSystemReset);
 	}
 
