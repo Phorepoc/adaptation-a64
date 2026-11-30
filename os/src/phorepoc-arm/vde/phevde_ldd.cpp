@@ -266,11 +266,17 @@ TInt DPheVdeChannel::Commit(TPheVdeCommit& aC)
 	{
 	if ((aC.iOffset | aC.iSize) & 0xFFF || aC.iSize <= 0 || aC.iOffset < 0 || aC.iOffset + aC.iSize > KVeArenaMax)
 		return KErrArgument;
-	TUint32 phys = 0;
+	TPhysAddr phys = 0;
 	NKern::ThreadEnterCS();
 	TInt r = Kern::ChunkCommitContiguous(iArena, aC.iOffset, aC.iSize, phys);
+	if (r == KErrNone && phys + aC.iSize - 1 > 0xFFFFFFFFu)
+		{
+		// the video engine's DMA address registers are 32 bits wide: a buffer above them is unusable
+		iArena->Decommit(aC.iOffset, aC.iSize);
+		r = KErrNoMemory;
+		}
 	NKern::ThreadLeaveCS();
-	aC.iPhys = phys;
+	aC.iPhys = (TUint32)phys;
 	return r;
 	}
 

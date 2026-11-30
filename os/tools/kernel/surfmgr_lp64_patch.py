@@ -3,7 +3,7 @@
 
 """surfmgr_lp64_patch.py -- the LP64 delta to the 2010 surface manager (surfacemgrcommon) the arm64 kernel compiles.
 
-Under LP64 a TAny* request argument no longer casts to TInt, and Kern::ChunkPhysicalAddress takes TPhysAddr (64
+Under LP64 a TAny* request argument no longer casts to TInt, and Kern::ChunkPhysicalAddress and Kern::ChunkCommitContiguous take TPhysAddr (64
 bits) and TLinAddr where the driver passes TUint32. The changes: the addresses and the page list at their LP64
 types, and the int-in-a-pointer arguments cast through TLinAddr. Each one is asserted to match exactly as often as expected.
 Usage: python3 surfmgr_lp64_patch.py <surfacemgrcommon/src> <out dir>  -> <out>/extension.cpp, surfacemanagerdriver.cpp
@@ -16,6 +16,7 @@ EDITS = {
     "extension.cpp": [
         ("\tTUint32 physAddr;\n", "\tTPhysAddr physAddr;\t// LP64: Kern::ChunkPhysicalAddress takes TPhysAddr\n", 2),
         ("\tTUint32* physAddr2 = new TUint32[pageList];\n", "\tTPhysAddr* physAddr2 = new TPhysAddr[pageList];\t// LP64\n", 2),
+        ("\tTUint32 paddr;\n", "\tTPhysAddr paddr;\t// LP64: Kern::ChunkCommitContiguous takes TPhysAddr&\n", 1),
         ("\tTUint32 kernAddr;\n", "\tTLinAddr kernAddr;\t// LP64: Kern::ChunkPhysicalAddress takes TLinAddr&\n", 1),
         ("TInt buffer = (TInt)param.iBuffer;", "TInt buffer = (TInt)(TLinAddr)param.iBuffer;\t// LP64", 1),
         ("TInt bufferNumber = (TInt) param.iBuffer;", "TInt bufferNumber = (TInt)(TLinAddr)param.iBuffer;\t// LP64", 1),
