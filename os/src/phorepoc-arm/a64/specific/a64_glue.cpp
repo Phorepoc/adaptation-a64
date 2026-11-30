@@ -1737,34 +1737,70 @@ static TDfc* SdFlushDfc;
 static void SdFlushTimerFn(TAny*) { if (SdFlushDfc) SdFlushDfc->Add(); }
 static NTimer SdFlushTimer(SdFlushTimerFn, 0);
 static TInt SdTimedFlushes;
-// the battery-backed RTC (2026-10-06, "the clock starts a couple of minutes behind": kernel time started at the
-// ROM's build time). sun6i RTC at 0x01F00000 (Linux rtc-sun6i): +0x10 = day[4:0] month[11:8] year-2000[21:16],
+// the battery-backed RTC. sun6i RTC at 0x01F00000 (Linux rtc-sun6i): +0x10 = day[4:0] month[11:8] year[21:16],
 // +0x14 = sec[5:0] min[13:8] hour[20:16]; Linux/Mobian keep it in UTC, as Symbian's system time is.
-static void A64RtcToKernelTime()
+// It is the kernel's hardware clock (secure time): the arm64 variant's A::SystemTimeInSecondsFrom2000 /
+// A::SetSystemTimeInSecondsFrom2000 call these hooks (P::InitSystemTime at K::Init3, and every user-mode clock set).
+// The year register counts from 1970 (Linux sun6i-rtc, which last set it: 0x38 = 56 = 2026); bit 22 = leap year.
+static volatile TUint32* A64Rtc()
 	{
-	DPlatChunkHw* ch = 0;
-	NKern::ThreadEnterCS();
-	TInt r = DPlatChunkHw::New(ch, 0x01F00000, 0x1000, EMapAttrSupRw | EMapAttrFullyBlocking);
-	NKern::ThreadLeaveCS();
-	if (r != KErrNone)
-		return;
-	volatile TUint32* rtc = (volatile TUint32*)ch->LinearAddress();
+	static volatile TUint32* rtc;
+	if (!rtc)
+		{
+		DPlatChunkHw* ch = 0;
+		NKern::ThreadEnterCS();
+		TInt r = DPlatChunkHw::New(ch, 0x01F00000, 0x1000, EMapAttrSupRw | EMapAttrFullyBlocking);
+		NKern::ThreadLeaveCS();
+		if (r == KErrNone)
+			rtc = (volatile TUint32*)ch->LinearAddress();
+		}
+	return rtc;
+	}
+
+static inline TBool A64Leap(TInt aYear) { return aYear % 4 == 0 && (aYear % 100 || aYear % 400 == 0); }
+static const TInt KA64CumDays[12] = { 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334 };
+
+extern "C" TInt Arm64BoardRtcRead(TInt& aSecondsFrom2000)
+	{
+	volatile TUint32* rtc = A64Rtc();
+	if (!rtc)
+		return KErrNotSupported;
 	TUint32 date, tod;
 	do { date = rtc[0x10 / 4]; tod = rtc[0x14 / 4]; } while (date != rtc[0x10 / 4]);	// no midnight tear
-	// the year register counts from 1970 (Linux sun6i-rtc, which last set it: 0x38 = 56 = 2026; boot 304 read it as 2056)
 	const TInt y = 1970 + ((date >> 16) & 0x3F), mo = (date >> 8) & 0xF, d = date & 0x1F;
 	const TInt hh = (tod >> 16) & 0x1F, mm = (tod >> 8) & 0x3F, ss = tod & 0x3F;
 	ekseam_puts("[EKERN][rtc] date="); ekseam_puthex(date); ekseam_puts("[EKERN][rtc] time="); ekseam_puthex(tod);
-	if (mo < 1 || mo > 12 || d < 1 || y < 2020)
-		return;								// never set (Linux not booted since the battery went flat)
-	static const TInt KCum[12] = { 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334 };
+	if (mo < 1 || mo > 12 || d < 1 || y < 2000)
+		return KErrNotReady;				// never set (the backup battery went flat): the kernel uses the ROM time
 	TInt days = 0;
-	for (TInt yy = 1970; yy < y; ++yy) days += (yy % 4 == 0 && (yy % 100 || yy % 400 == 0)) ? 366 : 365;
-	days += KCum[mo - 1] + d - 1;
-	if (mo > 2 && (y % 4 == 0 && (y % 100 || y % 400 == 0))) ++days;
-	const TInt64 secs = 62168256000LL + (TInt64)days * 86400 + hh * 3600 + mm * 60 + ss;	// 1970-01-01 in Symbian's TTime (s)
-	r = Kern::SetSystemTime(secs * 1000000, ETimeSetTime | ETimeSetAllowTimeReversal);
-	ekseam_puts("[EKERN][rtc] kernel time set from the RTC, r="); ekseam_puthex((unsigned)r);
+	for (TInt yy = 2000; yy < y; ++yy) days += A64Leap(yy) ? 366 : 365;
+	days += KA64CumDays[mo - 1] + d - 1 + (mo > 2 && A64Leap(y) ? 1 : 0);
+	aSecondsFrom2000 = days * 86400 + hh * 3600 + mm * 60 + ss;
+	return KErrNone;
+	}
+
+static void A64RtcWaitIdle(volatile TUint32* aRtc)
+	{	// LOSC_CTRL bits 7..9: a previous date/time write still crossing into the RTC's 32 kHz domain
+	for (TInt i = 0; i < 100000 && (aRtc[0] & 0x380u); ++i) {}
+	}
+
+extern "C" TInt Arm64BoardRtcWrite(TInt aSecondsFrom2000)
+	{
+	volatile TUint32* rtc = A64Rtc();
+	if (!rtc || aSecondsFrom2000 < 0)
+		return KErrNotSupported;
+	TInt days = aSecondsFrom2000 / 86400, s = aSecondsFrom2000 % 86400;
+	TInt y = 2000;
+	while (days >= (A64Leap(y) ? 366 : 365)) days -= A64Leap(y++) ? 366 : 365;
+	TInt mo = 11;
+	while (KA64CumDays[mo] + (mo > 1 && A64Leap(y) ? 1 : 0) > days) --mo;
+	const TInt d = days - KA64CumDays[mo] - (mo > 1 && A64Leap(y) ? 1 : 0) + 1;
+	A64RtcWaitIdle(rtc);
+	rtc[0x14 / 4] = ((TUint32)(s / 3600) << 16) | ((TUint32)(s / 60 % 60) << 8) | (TUint32)(s % 60);
+	A64RtcWaitIdle(rtc);
+	rtc[0x10 / 4] = (A64Leap(y) ? 1u << 22 : 0) | ((TUint32)(y - 1970) << 16) | ((TUint32)(mo + 1) << 8) | (TUint32)d;
+	A64RtcWaitIdle(rtc);
+	return KErrNone;
 	}
 
 static void A64BatteryTick();
@@ -1831,8 +1867,6 @@ static void MonDfcFn(TAny*)
 
 static void SdFlushDfcFn(TAny*)
 	{
-	if (SdTimedFlushes == 0)
-		A64RtcToKernelTime();
 	A64BatteryTick();
 	A64SdFlush(0x100 + SdTimedFlushes);
 	ekseam_puts("[EKERN][tick] seconds since the first user thread="); ekseam_puthex((unsigned)(5 * (SdTimedFlushes + 1)));
