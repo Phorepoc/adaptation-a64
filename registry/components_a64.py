@@ -5,7 +5,7 @@
 PHOREPOC_ADAPTATIONS, see the pdk's tools/emitter/paths.py). Paths are relative to the merged OS tree."""
 import os
 
-from paths import OS_ROOT  # noqa: F401
+from paths import OS_ROOT, EPOC32_ROOT  # noqa: F401
 
 COMPONENTS = {
     "ssya64": dict(mmp=os.path.join(OS_ROOT, "src/ssya64/group/ssya64.mmp")),
@@ -67,6 +67,11 @@ COMPONENTS = {
     "phecamtest": dict(mmp=os.path.join(OS_ROOT, "src/phecamtest/phecamtest.mmp"), test=True),
     "testcameraapp": dict(mmp=os.path.join(OS_ROOT, "src/phecam/testcameraapp.mmp"), rsc_incs=["toolchain/shims/techview_rh"]),
 }
+
+# the 64-bit builds (lp64_flags): the video engine's C code includes <stdint.h>, which the 32-bit ARM build takes from the
+# compiler; the 64-bit builds read no compiler headers, so they get the Open C ones (stdapis, as an Open C client mmp)
+for _k in ("phevdec", "pherec", "pherecenc", "phevenctest", "phevenctest2", "phevdetest", "phesgtest"):
+    COMPONENTS[_k]["lp64_flags"] = ["-I", os.path.join(EPOC32_ROOT, "include", "stdapis")]
 
 # core components that get this SoC's hardware (core registry: EXTEND)
 EXTEND = {
