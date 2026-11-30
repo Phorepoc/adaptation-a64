@@ -206,7 +206,27 @@ static inline void BoardTickLate(u64 t)
 			A64FbDump("milestone", t);
 		return;
 		}
-	// stopping (this tick only: the flush and the reset do not return): the final flush, then our own reset
+	// stopping: the final flush, then our own reset (neither returns). This runs in the tick interrupt, which can land
+	// on the very CPU whose thread is inside a block-driver transfer (a64_sdblk.cpp holds the controller, a CMD25 or
+	// CMD18 open). Waiting here would never let that transfer end, and resetting now leaves the card mid-transfer ->
+	// the boot ROM skips the card -> Mobian (boot after r23, 2026-11-30: the first run to reach the 10-minute stop). So
+	// the controller is only TRY-taken: while the driver holds it, feed the watchdog and come back on the next tick
+	// (a transfer gives up after 3 s, a retry another 3 s); only a driver holding it 10 s (hung) is reset over
+	static u64 stopAt;
+	if (!stopAt)
+		stopAt = t ? t : 1;
+	if (!gSdFinal)
+		{
+		if (!__atomic_exchange_n(&gA64SdOwner, 1, __ATOMIC_ACQUIRE))
+			gSdFinal = TRUE;
+		else if (t - stopAt < 10000)
+			{
+			WdogFeed();
+			return;
+			}
+		else
+			kputs("[sdlog] SD controller still held 10 s after the stop: reset without the final flush\n");
+		}
 	Flush();
 	BoardSafeReset();
 	}
