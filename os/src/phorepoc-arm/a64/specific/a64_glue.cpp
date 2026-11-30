@@ -1739,8 +1739,8 @@ static NTimer SdFlushTimer(SdFlushTimerFn, 0);
 static TInt SdTimedFlushes;
 // the battery-backed RTC. sun6i RTC at 0x01F00000 (Linux rtc-sun6i): +0x10 = day[4:0] month[11:8] year[21:16],
 // +0x14 = sec[5:0] min[13:8] hour[20:16]; Linux/Mobian keep it in UTC, as Symbian's system time is.
-// It is the kernel's hardware clock (secure time): the arm64 variant's A::SystemTimeInSecondsFrom2000 /
-// A::SetSystemTimeInSecondsFrom2000 call these hooks (P::InitSystemTime at K::Init3, and every user-mode clock set).
+// It is the kernel's hardware clock (secure time) on both kernels: the arm64 variant's and the 32-bit Syborg variant's
+// SystemTimeInSecondsFrom2000 / SetSystemTimeInSecondsFrom2000 call these hooks (P::InitSystemTime at K::Init3, every clock set).
 // The year register counts from 1970 (Linux sun6i-rtc, which last set it: 0x38 = 56 = 2026); bit 22 = leap year.
 static volatile TUint32* A64Rtc()
 	{

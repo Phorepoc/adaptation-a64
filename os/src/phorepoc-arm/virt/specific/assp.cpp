@@ -415,16 +415,30 @@ EXPORT_C TInt Syborg::MsTickPeriod()
 	return KMsTickPeriod;
 }
 
+#ifdef __A64__
+// PHOREPOC A64: the kernel's hardware clock is the board's sun6i RTC (a64_glue.cpp, shared with the arm64 kernel)
+extern "C" TInt Arm64BoardRtcRead(TInt& aSecondsFrom2000);
+extern "C" TInt Arm64BoardRtcWrite(TInt aSecondsFrom2000);
+#endif
+
 EXPORT_C TInt Syborg::SystemTimeInSecondsFrom2000(TInt& aTime)
 {
+#ifdef __A64__
+	return Arm64BoardRtcRead(aTime);
+#else
 	__KTRACE_OPT(KHARDWARE,Kern::Printf("RTC READ: %d",aTime));
 	return KErrNone;
+#endif
 }
 
 EXPORT_C TInt Syborg::SetSystemTimeInSecondsFrom2000(TInt aTime)
 {
+#ifdef __A64__
+	return Arm64BoardRtcWrite(aTime);
+#else
 	__KTRACE_OPT(KHARDWARE,Kern::Printf("Set RTC: %d",aTime));					// do this here to allow the value to be loaded...
 	return KErrNone;
+#endif
 }
 
 #ifdef __SMP__
