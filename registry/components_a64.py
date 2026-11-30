@@ -73,6 +73,24 @@ COMPONENTS = {
 for _k in ("phevdec", "pherec", "pherecenc", "phevenctest", "phevenctest2", "phevdetest", "phesgtest"):
     COMPONENTS[_k]["lp64_flags"] = ["-I", os.path.join(EPOC32_ROOT, "include", "stdapis")]
 
+# pherec's colour conversion uses NEON (csc.cpp: <arm_neon.h> when __ARM_NEON): the 64-bit builds read no compiler headers,
+# so arm64 gets the cross compiler's own include directory LAST (-idirafter: it supplies arm_neon.h and shadows nothing).
+# x64 never includes it (no __ARM_NEON).
+def _gcc_include(cc):
+    import subprocess
+    try:
+        d = subprocess.run([cc, "-print-file-name=include"], capture_output=True, text=True, timeout=20).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return d if d and os.path.isfile(os.path.join(d, "arm_neon.h")) else None
+_neon = _gcc_include(os.environ.get("PHOREPOC_ARM64_CC", "aarch64-linux-gnu-gcc"))
+if _neon:
+    COMPONENTS["pherec"]["lp64_flags"] += ["-idirafter", _neon]
+# phesgtest and phevdetest read the Symbian GLES2 headers (gl2platform.h: GL_APICALL = __declspec(dllimport) under
+# __SYMBIAN32__), and the 64-bit builds' GCC has no __declspec: an import needs no attribute there
+for _k in ("phesgtest", "phevdetest"):
+    COMPONENTS[_k]["lp64_flags"] += ["-D__declspec(x)="]
+
 # core components that get this SoC's hardware (core registry: EXTEND)
 EXTEND = {
     # phgl's GPU channel: the Mali-400 (src/symgl/symmali.cpp over RMaliChannel) instead of core's null one

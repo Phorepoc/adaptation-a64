@@ -10,7 +10,7 @@
 #include <e32math.h>
 #include <f32file.h>
 #include <w32std.h>
-#include <platform/cdsb.h>
+#include <cdsb.h>			// (screendriver exports it to epoc32/include in both builds)
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
 
