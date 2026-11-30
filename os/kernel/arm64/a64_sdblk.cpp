@@ -47,6 +47,7 @@ const TUint KSdMultiMax = 256;
 static inline volatile TUint32& Sd(TUint aOffset) { return Smhc[aOffset >> 2]; }
 static TUint64 Cnt() { TUint64 v; __asm__ __volatile__("isb; mrs %0, cntpct_el0" : "=r"(v)); return v; }
 static TUint64 Frq() { TUint64 v; __asm__ __volatile__("mrs %0, cntfrq_el0" : "=r"(v)); return v; }
+extern "C" void A64WdogFeed();				// a64_aboot.h: restart the trial watchdog's count
 static TBool SdWaitClear(TUint aOffset, TUint32 aMask)
 	{
 	const TUint64 end = Cnt() + Frq() * 2;
@@ -100,6 +101,10 @@ static TBool SdWriteMulti(TUint aSector, TUint aCount, const TUint32* aBuf)
 	{
 	if (!WriteHi || aSector < WriteLo || aSector + aCount > WriteHi) return EFalse;	// never outside this copy's partition
 	if (!SdWaitClear(KSdStatus, KSdStatusCardBusy)) return EFalse;
+	// no reset may cut an SD write (a card left busy sends the boot ROM past the SD card): the trial watchdog is fed
+	// right before every write, and a write gives up after 3 s of data -- far inside the watchdog's 16 s
+	A64WdogFeed();
+	const TUint64 deadline = Cnt() + Frq() * 3;
 	Sd(KSdGctl) = (Sd(KSdGctl) & ~(1u << 5)) | (1u << 31);
 	Sd(KSdTmout) = (0x800000u << 8) | 0x40u;
 	Sd(KSdRint) = 0xFFFFFFFFu;
@@ -109,7 +114,7 @@ static TBool SdWriteMulti(TUint aSector, TUint aCount, const TUint32* aBuf)
 	TBool ok = ETrue;
 	for (TUint w = 0; w < aCount * 128 && ok; ++w)
 		{
-		ok = SdWaitFifo(KSdStatusFifoFull);
+		ok = SdWaitFifo(KSdStatusFifoFull) && ((w & 127) || Cnt() < deadline);
 		if (ok) Sd(KSdFifo) = aBuf[w];
 		}
 	const TUint32 want = KSdRintDataOver | KSdRintAutoCmdDone;

@@ -24,6 +24,11 @@
 
 static u64 gCrumbVa = PA2VA(A64_CRUMB_PA);	// the bootstrap's map (soc_boot.inc: PA 2-3 GB); then A64_CRUMB_KVA
 #define A64_CRUMB_VA gCrumbVa
+// the trial watchdog (WDOG0 CTRL at 0x01C20CB0: 0xA57 << 1 | 1 restarts boot.cmd's 16 s count): fed by the tick while the
+// system lives, and right before every SD write (a64_hw.h sd_log_flush, a64_sdblk.cpp) -- no reset may cut a write
+static inline void WdogFeed() { *(volatile u32*)PA2VA(0x01C20CB0UL) = (0xA57u << 1) | 1u; }
+extern "C" void A64WdogFeed() { WdogFeed(); }
+#define A64_SDLOG_FEED() WdogFeed()
 #include "a64_hw.h"
 
 // the print lock's owner at crumb page + 0xF0 ('PLCK', cpu, caller lo, the text's first 3 bytes): a stopped system's
@@ -58,18 +63,38 @@ extern "C" void A64SdTraffic(TUint aWrite, TUint aSector, TUint aCount, TUint aD
 	else c[7] = (u32)gTicks;
 	__asm__ __volatile__("dsb sy; dc civac, %0; dsb sy" : : "r"(c) : "memory");
 	}
+// The final flush (every crash, fatal and reset path: aboot.cpp Die / Arm64CrashFlush / Arm64BoardFatal / exc_fatal,
+// the trial's end, the debug link's R): the SD controller is taken from the block driver -- waited for (bounded, the
+// watchdog fed meanwhile; the driver's own transfers end within 3 s) and never given back, so no transfer can start
+// between the flush and the reset -- then the log is written (sd_log_flush: fed per sector, 4 s at most).
+static volatile TBool gSdFinal;			// the controller is ours for good
 static void Flush()
 	{
-	static TInt skipped;
-	if (__atomic_exchange_n(&gA64SdOwner, 1, __ATOMIC_ACQUIRE))
+	if (!gSdFinal)
 		{
-		// 5 skipped flushes in a row (5 s, the tick flushes every 1 s) = the driver never gave the controller back
-		// -> take it over, say so
-		if (++skipped < 5)
-			return;
-		kputs("[sdlog] SD controller held for 5 flushes: taken over\n");
+		u64 t0; __asm__ __volatile__("isb; mrs %0, cntpct_el0" : "=r"(t0));
+		while (__atomic_exchange_n(&gA64SdOwner, 1, __ATOMIC_ACQUIRE))
+			{
+			WdogFeed();
+			u64 t; __asm__ __volatile__("isb; mrs %0, cntpct_el0" : "=r"(t));
+			if (t - t0 > cntfrq() * 5)
+				{	// the driver never gave it back: no log write (it may be mid-transfer); the reset still waits for
+					// the card to go idle (BoardSafeReset)
+				kputs("[sdlog] SD controller still held after 5 s: no final flush\n");
+				return;
+				}
+			}
+		gSdFinal = TRUE;
 		}
-	skipped = 0;
+	a64_crumb(0x30, gLogLen); a64_crumb(sd_log_flush() ? 0x31 : 0x3F, gLogLen);
+	}
+
+// the tick's periodic flush (every 5 s while the trial runs): only when the block driver is not mid-transfer, the
+// controller given back after it
+static void PeriodicFlush()
+	{
+	if (gSdFinal || __atomic_exchange_n(&gA64SdOwner, 1, __ATOMIC_ACQUIRE))
+		return;
 	a64_crumb(0x30, gLogLen); a64_crumb(sd_log_flush() ? 0x31 : 0x3F, gLogLen);
 	__atomic_store_n(&gA64SdOwner, 0, __ATOMIC_RELEASE);
 	}
@@ -78,7 +103,7 @@ static void Flush()
 // A64_EARLY_FLUSH (debug): until the first ticks, every log line goes to the SD log at once -- a hang inside
 // KernelMain (before the tick's flushes) otherwise leaves nothing on the card
 static volatile TBool gTickRunning;
-static void EarlyFlush() { if (!gTickRunning) Flush(); }
+static void EarlyFlush() { if (!gTickRunning) PeriodicFlush(); }
 #else
 static void EarlyFlush() {}
 #endif
@@ -138,9 +163,10 @@ static void A64FbDump(const char* aWhy, u64 t)
 // (CTRL at 0x01C20CB0: 0xA57 << 1 | 1, as the 32-bit board's WdogKick) while the system is alive, which here means
 // the null thread ran within A64_IDLE_STALL_MS on some core (a stuck tick = no feed = the hardware reset). The trial
 // ends on purpose after A64_SLOTB_MAX_MS, or when no core has idled for A64_IDLE_STALL_MS (a livelock: the tick runs,
-// nothing else gets done): then the SD controller is taken from the block driver (it never gets it back), the log is
-// flushed with the card idle and PSCI resets to the loader, which boots slot A and replays the log. The screen is
-// dumped (A64FbDump) at 30 s, 90 s, 300 s and before the reset. The SD log is flushed every second until then.
+// nothing else gets done): then Flush (the final flush: the controller taken for good, the watchdog fed per sector)
+// and BoardSafeReset (card idle, our own PSCI reset), and the loader boots slot A and replays the log. The screen is
+// dumped (A64FbDump) at 30 s, 90 s, 300 s and before the reset. Until then the SD log is flushed every 5 s when the
+// block driver is idle (PeriodicFlush), each flush right after a feed and at most 4 s long.
 #ifndef A64_SLOTB_MAX_MS
 #ifdef A64_WDOG_FEED_MS
 #define A64_SLOTB_MAX_MS A64_WDOG_FEED_MS
@@ -159,7 +185,6 @@ static inline void BoardTickLate(u64 t)
 	if (t >= 5000) gTickRunning = TRUE;	// (the per-line flush also covers the first 5 s of kernel init)
 #endif
 	static const char* stop;			// why the trial ends; 0 = running
-	static u64 stopAt;
 	if (!stop)
 		{
 		if (t >= A64_SLOTB_MAX_MS)
@@ -168,7 +193,6 @@ static inline void BoardTickLate(u64 t)
 			stop = "no core idled";
 		if (stop)
 			{
-			stopAt = t;
 			kputs("[wdog64] "); kputs(stop); kputs(" at tick "); kputdec(t); kputs(" (last idle "); kputdec(gA64LastIdle);
 			kputs("): flush the SD log, reset to slot A\n");
 			A64FbDump("before the reset", t);
@@ -177,24 +201,25 @@ static inline void BoardTickLate(u64 t)
 	if (!stop)
 		{
 		if ((t % 2000) == 0)
-			*(volatile u32*)PA2VA(0x01C20CB0UL) = (0xA57u << 1) | 1u;
+			WdogFeed();
 		if (t == 30000 || t == 90000 || t == 300000)
 			A64FbDump("milestone", t);
-		if ((t % 1000) == 0) Flush();
+		if ((t % 5000) == 0) PeriodicFlush();
 		return;
 		}
-	// stopping: keep the watchdog fed for up to 10 s while the block driver finishes its transfer
-	if ((t % 2000) == 0 && t - stopAt < 10000)
-		*(volatile u32*)PA2VA(0x01C20CB0UL) = (0xA57u << 1) | 1u;
-	if (__atomic_exchange_n(&gA64SdOwner, 1, __ATOMIC_ACQUIRE) && t - stopAt < 5000)
-		return;
-	a64_crumb(0x30, gLogLen); a64_crumb(sd_log_flush() ? 0x31 : 0x3F, gLogLen);
+	// stopping (this tick only: the flush and the reset do not return): the final flush, then our own reset
+	Flush();
 	BoardSafeReset();
 	}
 
 static void BoardSafeReset()
 	{
-	sd_wait_clear(0x3C, 1u << 9);		// SMHC STATUS.CARD_DATA_BUSY, bounded (2 s)
+	// our own reset, never the watchdog's, and only with the card idle: the controller is taken (no new transfer can
+	// start), the watchdog fed while SMHC STATUS.CARD_DATA_BUSY clears (bounded, 2 s each)
+	if (!gSdFinal && !__atomic_exchange_n(&gA64SdOwner, 1, __ATOMIC_ACQUIRE)) gSdFinal = TRUE;
+	WdogFeed();
+	sd_wait_clear(0x3C, 1u << 9);
+	WdogFeed();
 	sd_wait_clear(0x3C, 1u << 9);
 	PsciCall(KPsciSystemReset);
 	}
@@ -206,9 +231,7 @@ extern "C" void ekseam_board_log(unsigned c) { kputc((char)c); }
 extern "C" void A64BoardReboot()
 	{
 	kputs("[wdog64] reboot requested over the debug link\n");
-	while (__atomic_exchange_n(&gA64SdOwner, 1, __ATOMIC_ACQUIRE))
-		__asm__ __volatile__("yield");
-	sd_log_flush();
+	Flush();
 	BoardSafeReset();
 	}
 

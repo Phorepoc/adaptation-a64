@@ -98,9 +98,15 @@ static int sd_log_flush()
 	for (u32 i = 0; i < 57; i++) h[i] = t[i];
 	const u32 n = gLogLen;
 	hexto(h + 13, n); hexto(h + 28, 9); hexto(h + 43, 1);		/* stage 9: a complete log */
+	/* no reset may cut a write: the watchdog is fed before every sector (A64_SDLOG_FEED, the includer's), and the whole
+	   flush stops at 4 s -- far inside the watchdog's 16 s */
+	const u64 deadline = counter() + cntfrq() * 4;
+	A64_SDLOG_FEED();
 	if (!sd_write(A64_SDLOG_SECTOR, sec)) return 0;
 	for (u32 p = 0; p < n; p += 512)
 		{
+		if (counter() >= deadline) return 0;
+		A64_SDLOG_FEED();
 		memclr(sec, sizeof(sec));
 		for (u32 i = p; i < n && i < p + 512; i++) h[i - p] = gLog[i];
 		if (!sd_write(A64_SDLOG_SECTOR + 1 + p / 512, sec)) return 0;
