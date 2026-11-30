@@ -89,6 +89,20 @@ for old, new in (("iVideoInfo.iVideoAddress = (TInt)pV;", "iVideoInfo.iVideoAddr
     if text.count(old) != 1:
         sys.exit(f"svpfb_patch: cast line not found once: {old!r}")
     text = text.replace(old, new)
+# THE BOARD'S DISPLAY-CHANNEL PDD (2026-11-30): a board with its own RDisplayChannel PDD (a64dispchan.cpp: vblank-paced
+# posts of the composition buffers it maps itself) supplies ekseam_display_pdd_factory; the extension entry installs that
+# instead of Syborg's PDD, whose posts re-point the display through a second mapping of the composition RAM (the 32-bit
+# phone hung on the first channel open, 2026-10-09; the 64-bit flexible memory model asserts on it, arm64 r69). The
+# 32-bit kernel's ekern_fb_glue.cpp makes the same choice in its own copy of this entry.
+OLD7 = "\t\tDDisplayPddFactory * device = new DDisplayPddFactory;\n"
+NEW7 = ("\t\tDPhysicalDevice * device = ekseam_display_pdd_factory ? ekseam_display_pdd_factory() : new DDisplayPddFactory;"
+        "\t// OURS: the board's PDD\n")
+if text.count(OLD7) != 1:
+    sys.exit(f"svpfb_patch: PDD install anchor not found once: {OLD7!r}")
+text = text.replace(OLD7, NEW7)
+text = text.replace("DECLARE_STANDARD_EXTENSION()\n",
+                    "extern \"C\" DPhysicalDevice* ekseam_display_pdd_factory() __attribute__((weak));\t// OURS (a64dispchan.cpp)\n"
+                    "DECLARE_STANDARD_EXTENSION()\n", 1)
 text = PITCH_DEF + text
 os.makedirs(OUT, exist_ok=True)
 with open(os.path.join(OUT, "svpframebuffer.cpp"), "w", encoding="latin-1", newline="\n") as f:
