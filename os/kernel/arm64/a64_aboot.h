@@ -7,7 +7,7 @@
 //   A64_RAM_BASE, A64_RAM_TOP   the DRAM fitted (the SoC decodes DRAM from PA 1 GB; how much is fitted is the board's)
 //   A64_CRUMB_PA                the breadcrumb page (a RAM page above A64_RAM_TOP that survives a reset)
 //   A64_SDLOG_SECTOR            where the SD log goes on the board's card layout
-// and optionally A64_WDOG_FEED_MS (how long the tick feeds WDOG0, default 60 s) and BOARD_ROM_LIST_MAX.
+// and optionally A64_SLOTB_MAX_MS / A64_IDLE_STALL_MS (the slot B trial watchdog, BoardTickLate) and BOARD_ROM_LIST_MAX.
 // The RAM size: A64_RAM_TOP is the board's default and ceiling; a board whose loader stores boot.cmd's RAM word
 // {'PHRM', MB} in the image (its board.env BOOTCFG_OFF -> PHE_BOOTCFG_OFF, the word at __bootcfg) gets the user's
 // setting, validated as the 32-bit bootstrap's GetRamMb (a64.s): a multiple of 256 MB from 512 to 2816, else the
@@ -85,11 +85,16 @@ static void EarlyFlush() {}
 
 static inline void BoardStartTick() {}
 
+// the last tick at which a core ran its null thread (BoardTickLate's livelock check)
+static volatile u64 gA64LastIdle;
+static inline void A64NoteIdle(TSubScheduler& ss, u64 t) { if (ss.iCurrentThread == ss.iInitialThread) gA64LastIdle = t; }
+
 static inline void BoardTickEarly(TSubScheduler& ss, u64 t, const u64* aFrame)
 	{
 	// where each core was: a ring of its last 16 ticks at crumb page + 0x200 + 0x200 x cpu, each entry 16 bytes =
 	// tick, ELR (low 32 bits), interrupted x30 (low 32), the current thread (low 32); word 0 of the slot after the
 	// ring = the next index. Survives the reset.
+	A64NoteIdle(ss, t);
 	const TInt c = ss.iCpuNum & 3;
 	volatile u32* base = (volatile u32*)(gCrumbVa + 0x200 + 0x200 * c);
 	const u32 i = base[64] & 15;
@@ -104,22 +109,87 @@ static inline void BoardTickNote()
 	if (gUartDead) kputs(" [UART0 stopped answering: RAM log only]");
 	}
 
+// the screen at a few milestones, downscaled into the log (a slot B trial has no live link; the SD log replays on
+// slot A): a64_dispglue.cpp publishes the framebuffer's kernel address once the display runs. 45 x 80 cells (every
+// 8th pixel), one grey nibble each, one "[fb64]" line per row.
+extern "C" { volatile TUint64 gA64FbVa; volatile TUint32 gA64FbW, gA64FbH, gA64FbPitch; }
+static void A64FbDump(const char* aWhy, u64 t)
+	{
+	const TUint64 va = gA64FbVa;
+	if (!va || gA64FbW < 8 || gA64FbH < 8) return;
+	kputs("[fb64] "); kputs(aWhy); kputs(" at tick "); kputdec(t); kputs(": ");
+	kputdec(gA64FbW / 8); kputs("x"); kputdec(gA64FbH / 8); kputs(" grey nibbles\n");
+	for (TUint32 y = 0; y + 8 <= gA64FbH; y += 8)
+		{
+		char row[96]; TUint32 n = 0;
+		const volatile u32* line = (const volatile u32*)(va + (TUint64)y * gA64FbPitch);
+		for (TUint32 x = 0; x + 8 <= gA64FbW && n < sizeof(row) - 1; x += 8)
+			{
+			const u32 px = line[x];
+			const u32 g = (((px >> 16) & 0xFF) * 77 + ((px >> 8) & 0xFF) * 150 + (px & 0xFF) * 29) >> 12;
+			row[n++] = "0123456789abcdef"[g & 15];
+			}
+		row[n] = 0;
+		kputs("[fb64] "); kputs(row); kputs("\n");
+		}
+	}
+
+// The slot B trial watchdog. boot.cmd arms WDOG0 (16 s, whole-system reset) before a slot B boot; the tick feeds it
+// (CTRL at 0x01C20CB0: 0xA57 << 1 | 1, as the 32-bit board's WdogKick) while the system is alive, which here means
+// the null thread ran within A64_IDLE_STALL_MS on some core (a stuck tick = no feed = the hardware reset). The trial
+// ends on purpose after A64_SLOTB_MAX_MS, or when no core has idled for A64_IDLE_STALL_MS (a livelock: the tick runs,
+// nothing else gets done): then the SD controller is taken from the block driver (it never gets it back), the log is
+// flushed with the card idle and PSCI resets to the loader, which boots slot A and replays the log. The screen is
+// dumped (A64FbDump) at 30 s, 90 s, 300 s and before the reset. The SD log is flushed every second until then.
+#ifndef A64_SLOTB_MAX_MS
+#ifdef A64_WDOG_FEED_MS
+#define A64_SLOTB_MAX_MS A64_WDOG_FEED_MS
+#else
+#define A64_SLOTB_MAX_MS 600000
+#endif
+#endif
+#ifndef A64_IDLE_STALL_MS
+#define A64_IDLE_STALL_MS 60000
+#endif
+
+static void BoardSafeReset();
 static inline void BoardTickLate(u64 t)
 	{
-	// the trial watchdog (WDOG0, CTRL at 0x01C20CB0: 0xA57 << 1 | 1 restarts its ~16 s count, as the 32-bit board's
-	// WdogKick): fed every 2 s while the tick runs, up to A64_WDOG_FEED_MS -- a hang still resets, and a trial image
-	// returns to the loader's default by then. The SD log is flushed every second over the same window.
-#ifndef A64_WDOG_FEED_MS
-#define A64_WDOG_FEED_MS 60000
-#endif
 #ifdef A64_EARLY_FLUSH
 	if (t >= 5000) gTickRunning = TRUE;	// (the per-line flush also covers the first 5 s of kernel init)
 #endif
-	if ((t % 2000) == 0 && t < A64_WDOG_FEED_MS)
+	static const char* stop;			// why the trial ends; 0 = running
+	static u64 stopAt;
+	if (!stop)
+		{
+		if (t >= A64_SLOTB_MAX_MS)
+			stop = "the slot B trial's time is up";
+		else if (t > A64_IDLE_STALL_MS && t - gA64LastIdle > A64_IDLE_STALL_MS)
+			stop = "no core idled";
+		if (stop)
+			{
+			stopAt = t;
+			kputs("[wdog64] "); kputs(stop); kputs(" at tick "); kputdec(t); kputs(" (last idle "); kputdec(gA64LastIdle);
+			kputs("): flush the SD log, reset to slot A\n");
+			A64FbDump("before the reset", t);
+			}
+		}
+	if (!stop)
+		{
+		if ((t % 2000) == 0)
+			*(volatile u32*)PA2VA(0x01C20CB0UL) = (0xA57u << 1) | 1u;
+		if (t == 30000 || t == 90000 || t == 300000)
+			A64FbDump("milestone", t);
+		if ((t % 1000) == 0) Flush();
+		return;
+		}
+	// stopping: keep the watchdog fed for up to 10 s while the block driver finishes its transfer
+	if ((t % 2000) == 0 && t - stopAt < 10000)
 		*(volatile u32*)PA2VA(0x01C20CB0UL) = (0xA57u << 1) | 1u;
-	// the last flush ends >= 3 s before the earliest reset (last feed at FEED_MS - 2000, + the ~16 s count): a reset in
-	// the middle of an SD write leaves the card busy, and the boot ROM then skips the SD card
-	if ((t % 1000) == 0 && t <= A64_WDOG_FEED_MS + 10000) Flush();
+	if (__atomic_exchange_n(&gA64SdOwner, 1, __ATOMIC_ACQUIRE) && t - stopAt < 5000)
+		return;
+	a64_crumb(0x30, gLogLen); a64_crumb(sd_log_flush() ? 0x31 : 0x3F, gLogLen);
+	BoardSafeReset();
 	}
 
 static void BoardSafeReset()

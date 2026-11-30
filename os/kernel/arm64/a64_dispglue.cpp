@@ -104,6 +104,9 @@ static void BattStart()
 		BattTimer->OneShot(NKern::TimerTicks(1000));
 	}
 
+extern "C" volatile TUint64 gA64FbVa;		// a64_aboot.h
+extern "C" volatile TUint32 gA64FbW, gA64FbH, gA64FbPitch;
+
 void Arm64StartDisplay()
 	{
 	BattStart();
@@ -128,6 +131,11 @@ void Arm64StartDisplay()
 	Kern::Printf("[disp64] svpframebuffer InitExtension -> %d; mode info r %d: video %x offset %x line %x size %dx%d bpp %d",
 		rf, rm, vb().iVideoAddress, vb().iOffsetToFirstPixel, vb().iOffsetBetweenLines,
 		vb().iSizeInPixels.iWidth, vb().iSizeInPixels.iHeight, vb().iBitsPerPixel);
+	if (rm == KErrNone && vb().iBitsPerPixel == 32)	// the tick's screen dumps into the SD log (a64_aboot.h A64FbDump)
+		{
+		gA64FbPitch = vb().iOffsetBetweenLines; gA64FbW = vb().iSizeInPixels.iWidth; gA64FbH = vb().iSizeInPixels.iHeight;
+		gA64FbVa = vb().iVideoAddress + vb().iOffsetToFirstPixel;
+		}
 	if (&CreateLogicalDevice_disp)
 		{
 		NKern::ThreadEnterCS();
