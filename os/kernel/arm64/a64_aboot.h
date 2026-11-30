@@ -89,7 +89,7 @@ static void Flush()
 	a64_crumb(0x30, gLogLen); a64_crumb(sd_log_flush() ? 0x31 : 0x3F, gLogLen);
 	}
 
-// the tick's periodic flush (every 5 s while the trial runs): only when the block driver is not mid-transfer, the
+// a non-final flush (A64_EARLY_FLUSH debug builds only): only when the block driver is not mid-transfer, the
 // controller given back after it
 static void PeriodicFlush()
 	{
@@ -165,8 +165,8 @@ static void A64FbDump(const char* aWhy, u64 t)
 // ends on purpose after A64_SLOTB_MAX_MS, or when no core has idled for A64_IDLE_STALL_MS (a livelock: the tick runs,
 // nothing else gets done): then Flush (the final flush: the controller taken for good, the watchdog fed per sector)
 // and BoardSafeReset (card idle, our own PSCI reset), and the loader boots slot A and replays the log. The screen is
-// dumped (A64FbDump) at 30 s, 90 s, 300 s and before the reset. Until then the SD log is flushed every 5 s when the
-// block driver is idle (PeriodicFlush), each flush right after a feed and at most 4 s long.
+// dumped (A64FbDump) at 30 s, 90 s, 300 s and before the reset. There is no periodic SD log flush: the log stays in
+// RAM and reaches the card only on the final paths (this stop, the debug link's R, a crash).
 #ifndef A64_SLOTB_MAX_MS
 #ifdef A64_WDOG_FEED_MS
 #define A64_SLOTB_MAX_MS A64_WDOG_FEED_MS
@@ -204,7 +204,6 @@ static inline void BoardTickLate(u64 t)
 			WdogFeed();
 		if (t == 30000 || t == 90000 || t == 300000)
 			A64FbDump("milestone", t);
-		if ((t % 5000) == 0) PeriodicFlush();
 		return;
 		}
 	// stopping (this tick only: the flush and the reset do not return): the final flush, then our own reset

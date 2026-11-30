@@ -142,8 +142,16 @@ static TBool SdWrite(TUint aSector, TUint aCount, const TUint32* aBuf)
 		NKern::FMWait(&SdMutex);
 		SdOwn();
 		A64SdTraffic(1, aSector + done, n, 0);
+		// feed -> transfer -> done as one unit no other thread can stretch: pre-emption locked (each try <= 3 s)
+		NKern::Lock();
 		ok = SdWriteMulti(aSector + done, n, aBuf + done * 128);
-		if (!ok) ok = SdWriteMulti(aSector + done, n, aBuf + done * 128);
+		NKern::Unlock();
+		if (!ok)
+			{
+			NKern::Lock();
+			ok = SdWriteMulti(aSector + done, n, aBuf + done * 128);
+			NKern::Unlock();
+			}
 		A64SdTraffic(1, aSector + done, n, 1);
 		SdFree();
 		NKern::FMSignal(&SdMutex);
