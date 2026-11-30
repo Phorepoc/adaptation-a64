@@ -97,9 +97,9 @@ static TBool SdReadMulti(TUint aSector, TUint aCount, TUint32* aBuf)
 	return SdWaitClear(KSdStatus, KSdStatusCardBusy);
 	}
 // one CMD25 (write multiple, auto CMD12) of aCount sectors from aBuf (a64_glue.cpp SdMulti, the write side)
-static TBool SdWriteMulti(TUint aSector, TUint aCount, const TUint32* aBuf)
+static TBool SdWriteMulti(TUint aSector, TUint aCount, const TUint32* aBuf, TUint aLo, TUint aHi)
 	{
-	if (!WriteHi || aSector < WriteLo || aSector + aCount > WriteHi) return EFalse;	// never outside this copy's partition
+	if (!aHi || aSector < aLo || aSector + aCount > aHi) return EFalse;	// never outside the caller's range (this copy's partition)
 	if (!SdWaitClear(KSdStatus, KSdStatusCardBusy)) return EFalse;
 	// no reset may cut an SD write (a card left busy sends the boot ROM past the SD card): the trial watchdog is fed
 	// right before every write, and a write gives up after 3 s of data -- far inside the watchdog's 16 s
@@ -133,7 +133,8 @@ static void SdOwn()
 	}
 static void SdFree() { __atomic_store_n(&gA64SdOwner, 0, __ATOMIC_RELEASE); }
 extern "C" void A64SdTraffic(TUint aWrite, TUint aSector, TUint aCount, TUint aDone);	// a64_aboot.h
-static TBool SdWrite(TUint aSector, TUint aCount, const TUint32* aBuf)
+// (aLo, aHi = the only sectors the write may touch: this copy's partition, or the slot writer's range -- A64SdSlotIo)
+static TBool SdWrite(TUint aSector, TUint aCount, const TUint32* aBuf, TUint aLo = WriteLo, TUint aHi = WriteHi)
 	{
 	TBool ok = ETrue;
 	for (TUint done = 0; done < aCount && ok; )
@@ -144,12 +145,12 @@ static TBool SdWrite(TUint aSector, TUint aCount, const TUint32* aBuf)
 		A64SdTraffic(1, aSector + done, n, 0);
 		// feed -> transfer -> done as one unit no other thread can stretch: pre-emption locked (each try <= 3 s)
 		NKern::Lock();
-		ok = SdWriteMulti(aSector + done, n, aBuf + done * 128);
+		ok = SdWriteMulti(aSector + done, n, aBuf + done * 128, aLo, aHi);
 		NKern::Unlock();
 		if (!ok)
 			{
 			NKern::Lock();
-			ok = SdWriteMulti(aSector + done, n, aBuf + done * 128);
+			ok = SdWriteMulti(aSector + done, n, aBuf + done * 128, aLo, aHi);
 			NKern::Unlock();
 			}
 		A64SdTraffic(1, aSector + done, n, 1);
@@ -177,6 +178,25 @@ static TBool SdRead(TUint aSector, TUint aCount, TUint32* aBuf)
 		}
 	return ok;
 	}
+
+#ifndef A64SDBLK_E
+/* ---- the debug link's slot writer (a64_phlinkglue.cpp: phlink upload / delta patch / commit / rearm) ----
+   The card layout of the 32-bit a64_glue.cpp (tools/phorepoc-arm/sd_layout.py, boot.cmd): the boot-control sector
+   {'PHSL', state, len, sum} and slot B. This kernel's C: window (A64SD_C_START) lies inside slot B's 1 GiB, after the
+   image: the slot writer stops before it. Nothing else is reachable through here -- never slot A, never a partition. */
+extern "C" const TUint KA64CtlSector = 6144;
+extern "C" const TUint KA64SlotBSector = 0x220000;
+extern "C" const TUint KA64SlotBEnd = (TUint)A64SD_C_START > 0x220000u ? (TUint)A64SD_C_START : 0x220000u + (0x40000000u >> 9);
+extern "C" TBool A64SdSlotIo(TUint aSector, TUint aCount, TUint32* aBuf, TBool aWrite)
+	{
+	TUint lo = KA64SlotBSector, hi = KA64SlotBEnd;
+	if (aSector == KA64CtlSector && aCount == 1)
+		{ lo = KA64CtlSector; hi = KA64CtlSector + 1; }
+	if (aCount == 0 || aSector < lo || aSector > hi || aCount > hi - aSector)
+		return EFalse;
+	return aWrite ? SdWrite(aSector, aCount, aBuf, lo, hi) : SdRead(aSector, aCount, aBuf);
+	}
+#endif
 
 /* ---- the Syborg NVMemory device model (a64sdblk.cpp) ---- */
 static struct
