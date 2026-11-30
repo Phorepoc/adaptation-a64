@@ -131,10 +131,17 @@ void Arm64StartDisplay()
 	Kern::Printf("[disp64] svpframebuffer InitExtension -> %d; mode info r %d: video %x offset %x line %x size %dx%d bpp %d",
 		rf, rm, vb().iVideoAddress, vb().iOffsetToFirstPixel, vb().iOffsetBetweenLines,
 		vb().iSizeInPixels.iWidth, vb().iSizeInPixels.iHeight, vb().iBitsPerPixel);
-	if (rm == KErrNone && vb().iBitsPerPixel == 32)	// the tick's screen dumps into the SD log (a64_aboot.h A64FbDump)
+	// the tick's screen dumps into the SD log (a64_aboot.h A64FbDump) read the frame buffer through the driver's own
+	// kernel mapping: the screen info's iScreenAddress (a pointer, the chunk's linear address). TVideoInfoV01's
+	// iVideoAddress is a TInt -- under LP64 it holds only the low 32 bits, sign-extended (the dump at 30 s aborted
+	// on FAR 0xFFFFFFFF9A800000)
+	TPckgBuf<TScreenInfoV01> si;
+	const TInt rs = Kern::HalFunction(EHalGroupDisplay, EDisplayHalScreenInfo, &si, NULL);
+	if (rm == KErrNone && rs == KErrNone && si().iScreenAddressValid && vb().iBitsPerPixel == 32)
 		{
 		gA64FbPitch = vb().iOffsetBetweenLines; gA64FbW = vb().iSizeInPixels.iWidth; gA64FbH = vb().iSizeInPixels.iHeight;
-		gA64FbVa = vb().iVideoAddress + vb().iOffsetToFirstPixel;
+		gA64FbVa = (TUint64)(TLinAddr)si().iScreenAddress + (TUint64)(TUint32)vb().iOffsetToFirstPixel;
+		Kern::Printf("[disp64] screen dumps from %lx (pitch %d)", (TUint64)gA64FbVa, (TInt)gA64FbPitch);
 		}
 	if (&CreateLogicalDevice_disp)
 		{

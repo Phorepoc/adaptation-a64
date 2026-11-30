@@ -141,7 +141,7 @@ extern "C" { volatile TUint64 gA64FbVa; volatile TUint32 gA64FbW, gA64FbH, gA64F
 static void A64FbDump(const char* aWhy, u64 t)
 	{
 	const TUint64 va = gA64FbVa;
-	if (!va || gA64FbW < 8 || gA64FbH < 8) return;
+	if (va < 0xFFFFFF8000000000ull || (va >> 32) == 0xFFFFFFFFull || gA64FbW < 8 || gA64FbH < 8) return;	// (only a kernel-half address: not a user one, nor a sign-extended 32-bit one)
 	kputs("[fb64] "); kputs(aWhy); kputs(" at tick "); kputdec(t); kputs(": ");
 	kputdec(gA64FbW / 8); kputs("x"); kputdec(gA64FbH / 8); kputs(" grey nibbles\n");
 	for (TUint32 y = 0; y + 8 <= gA64FbH; y += 8)
