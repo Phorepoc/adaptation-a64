@@ -145,9 +145,12 @@ void Arm64StartDisplay()
 		}
 	}
 
+extern "C" void A64PhLinkStartAll() __attribute__((weak));	// a64_phlinkglue.cpp (A64_USB=1)
 void Arm64StartInput()
 	{
 	ekseam_load_input_drivers();		// the touch panel (input/a64touch.cpp)
+	if (&A64PhLinkStartAll)
+		A64PhLinkStartAll();			// the USB debug link
 	}
 
 // per-core busy % for the status strip (a64_bars.cpp's 1 s sampler): a64_glue.cpp's MonCpuTime + A64CpuBusy (the

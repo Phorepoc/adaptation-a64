@@ -11,7 +11,10 @@
 static volatile u32* const uart = (volatile u32*)PA2VA(0x01C28000UL);
 static char gLog[128 * 1024];	/* 256 sectors: the log area of the card, as the 32-bit a64_glue.cpp's KSdLogMax */
 static volatile u32 gLogLen;
-static volatile u32 gUartDead;	/* UART0 stopped answering: the RAM log keeps every character */
+static volatile u32 gUartDead;
+/* the debug link's copy (phlink streams it): a 256 KB ring and its running length, as the 32-bit LogBuf / LogLen */
+static char gLinkRing[0x40000];
+static volatile u32 gLinkLen;	/* UART0 stopped answering: the RAM log keeps every character */
 static void kputc(char c)
 	{
 	/* LSR.THRE, bounded in TIME (~0.5 ms at the 24 MHz counter): once UART0's clock or reset is off every read is 0,
@@ -35,6 +38,7 @@ static void kputc(char c)
 		gLogLen = h;
 		}
 	gLog[gLogLen++] = c;
+	gLinkRing[gLinkLen++ & (sizeof(gLinkRing) - 1)] = c;
 	}
 static void a64_kputs(const char* s) { for (; *s; s++) { if (*s == '\n') kputc('\r'); kputc(*s); } }
 

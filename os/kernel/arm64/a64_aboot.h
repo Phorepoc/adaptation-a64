@@ -199,6 +199,19 @@ static void BoardSafeReset()
 	PsciCall(KPsciSystemReset);
 	}
 
+// the debug link (phlink, A64_USB): its view of the log, its own lines, and its R command (a flushed SD log, then the
+// PSCI reset to the loader)
+extern "C" const char* ekseam_board_log_buf(unsigned* aLen) { *aLen = gLinkLen; return gLinkRing; }
+extern "C" void ekseam_board_log(unsigned c) { kputc((char)c); }
+extern "C" void A64BoardReboot()
+	{
+	kputs("[wdog64] reboot requested over the debug link\n");
+	while (__atomic_exchange_n(&gA64SdOwner, 1, __ATOMIC_ACQUIRE))
+		__asm__ __volatile__("yield");
+	sd_log_flush();
+	BoardSafeReset();
+	}
+
 static inline void BoardEarlyInit()
 	{
 	// a raw image carries no .bss and DRAM is not zero (bootstrap/link.ld: after the live tables)
