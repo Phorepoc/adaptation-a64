@@ -180,6 +180,10 @@ static void A64FbDump(const char* aWhy, u64 t)
 
 static void BoardSafeReset();
 static const char* volatile gA64ForceStop;
+extern "C" volatile TUint32 gA64UiPings, gA64UiBootGuardS;	// a64_dispglue.cpp (the power HAL's guard functions)
+#ifndef A64_LIVE_GUARD_S
+#define A64_LIVE_GUARD_S 60
+#endif
 static inline void BoardTickLate(u64 t)
 	{
 #ifdef A64_EARLY_FLUSH
@@ -194,6 +198,21 @@ static inline void BoardTickLate(u64 t)
 			stop = "no core idled";
 		else if (gA64ForceStop)
 			stop = gA64ForceStop;		// (BoardTickAp: CPU 0's tick stopped; this runs on the CPU that noticed)
+#ifndef A64_NO_HANG_GUARD
+		else
+			{	// the UI hang guard, as the 32-bit board's UiGuardTripped: the HWRM power-state plug-in pings the power
+				// HAL every 10 s while WSERV and the home screen exist (a64_dispglue.cpp counts them). No first ping
+				// within the boot limit (180 s, the developer menu's timeout) = boot incomplete; none for
+				// A64_LIVE_GUARD_S after it = the UI hung. A build without the plug-in passes -DA64_NO_HANG_GUARD.
+			static u32 pings; static u64 pingT;
+			const u32 p = gA64UiPings;
+			if (p != pings) { pings = p; pingT = t; }
+			else if (!pingT && t >= (u64)gA64UiBootGuardS * 1000)
+				stop = "boot incomplete: the UI was not up in time";
+			else if (pingT && t - pingT >= (u64)A64_LIVE_GUARD_S * 1000)
+				stop = "the UI heartbeat is lost";
+			}
+#endif
 		if (stop)
 			{
 			kputs("[wdog64] "); kputs(stop); kputs(" at tick "); kputdec(t); kputs(" (last idle "); kputdec(gA64LastIdle);

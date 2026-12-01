@@ -18,6 +18,14 @@
 #include <videodriver.h>
 #include <platform.h>
 #include <nk_priv.h>
+#include "syborg_priv.h"		// KHwBaseCcuPio (the arm64 I/O bases, virt/specific/syborg.h)
+#include "a64_board_config.h"	// the board's pins (the vibrator)
+#include "phhal.h"				// the Phorepoc power HAL functions (core os/src/phorepoc/inc)
+
+extern "C" TInt A64PmicChargeSetup();			// display/a64_display.cpp (the AXP803)
+extern "C" TInt A64PmicChargeAssert();
+extern "C" TInt A64ThsInit();					// power/a64_ths.cpp
+extern "C" TBool A64ThsTick();
 
 extern "C" void ekseam_puts(const char* s) { Kern::Printf("%s", s); }
 extern "C" void ekseam_puthex(unsigned v) { Kern::Printf("%08x", v); }
@@ -31,10 +39,34 @@ extern "C" void ekseam_load_input_drivers();
 TInt InitExtension_a64fb() __attribute__((weak));
 DLogicalDevice* CreateLogicalDevice_disp() __attribute__((weak));
 
-// The power HAL. Once a power controller registers, the kernel's power HAL group is the power manager's, which hands
-// every call to a registered DPowerHal and answers KErrNotSupported without one -- UserSvr::TestBootSequence() takes
-// that as TRUE and EWSRV never starts the shell. This answers as the kernel's default HAL does (sinit.cpp), as the
-// 32-bit board's DA64PowerHal does, until this kernel has the battery monitor.
+// The battery as the 32-bit board keeps it (a64_glue.cpp): the newest AXP803 read (A64PmicReadBatt's six values) and
+// its thresholds
+static TInt BattLast[6];
+const TInt KBattBootMv = 3450, KBattOffMv = 3300;
+static TBool BattCharging(const TInt* b) { return (b[1] & 0x40) || b[4] > 0; }
+static TBool BattChargeFlowing(const TInt* b) { return b[4] > 0; }
+
+// The UI hang guard's inputs (a64_glue.cpp's UiGuardPing / UiBootGuardS): the HWRM power-state plug-in pings every 10 s
+// while WSERV and the home screen exist; the trial watchdog (a64_aboot.h, BoardTickLate) notes when the count moves
+extern "C" { volatile TUint32 gA64UiPings; volatile TUint32 gA64UiBootGuardS = 180; }
+
+// the vibration motor's switch pin (the board's a64_board_config.h), active high, as a64_glue.cpp's A64Vibra
+static void A64Vibra(TBool aOn)
+	{
+	volatile TUint32* port = (volatile TUint32*)(KHwBaseCcuPio + 0x800 + A64_VIBRA_PORT * 0x24);
+	const TUint sh = (A64_VIBRA_PIN % 8) * 4;
+	const TInt irq = NKern::DisableAllInterrupts();
+	port[A64_VIBRA_PIN / 8] = (port[A64_VIBRA_PIN / 8] & ~(0xFu << sh)) | (1u << sh);
+	port[0x10 / 4] = aOn ? (port[0x10 / 4] | (1u << A64_VIBRA_PIN)) : (port[0x10 / 4] & ~(1u << A64_VIBRA_PIN));
+	NKern::RestoreInterrupts(irq);
+	}
+
+extern "C" TBool A64WlanEnsureProbed(TInt aTimeoutMs) __attribute__((weak));	// wlan/a64wlan.cpp (WiFi builds)
+extern "C" void a64wlan_mac_addr(unsigned char out[6]) __attribute__((weak));
+
+// The power HAL, the 32-bit board's DA64PowerHal function for function. Once a power controller registers, the
+// kernel's power HAL group is the power manager's, which hands every call to a registered DPowerHal and answers
+// KErrNotSupported without one -- UserSvr::TestBootSequence() takes that as TRUE and EWSRV never starts the shell.
 class DArm64PowerHal : public DPowerHal
 	{
 public:
@@ -44,16 +76,55 @@ public:
 			return 0;
 		if (aFunction == EPowerHalSupplyInfo)
 			{
+			const TInt mv = BattLast[2];
 			TSupplyInfoV1 info;
 			memclr(&info, sizeof(info));
-			info.iMainBatteryStatus = EGood;
-			info.iMainBatteryMilliVolts = 3700;
+			info.iMainBatteryStatus = mv <= 0 ? EGood : mv < KBattOffMv ? EZero : mv < KBattBootMv ? EVeryLow
+				: mv < 3650 ? ELow : EGood;
+			info.iMainBatteryMilliVolts = mv > 0 ? mv : 3700;
 			info.iMainBatteryMaxMilliVolts = 4200;
 			info.iBackupBatteryStatus = EGood;
 			info.iBackupBatteryMilliVolts = 3000;
 			info.iBackupBatteryMaxMilliVolts = 3000;
-			info.iExternalPowerPresent = ETrue;
+			info.iExternalPowerPresent = BattCharging(BattLast);
 			Kern::InfoCopy(*(TDes8*)a1, TPtrC8((const TUint8*)&info, sizeof(info)));
+			return KErrNone;
+			}
+		if (aFunction == EPhHalPowerWlanMac)
+			{	// the chip's MAC (its efuse, read by the rtw88 probe) for wlanhwinit.dll; probed now if it is not yet
+			if (!&A64WlanEnsureProbed || !&a64wlan_mac_addr)
+				return KErrNotSupported;
+			if (!A64WlanEnsureProbed(20000))
+				return KErrNotReady;
+			TUint8 mac[6];
+			a64wlan_mac_addr(mac);
+			Kern::InfoCopy(*(TDes8*)a1, TPtrC8(mac, 6));
+			return KErrNone;
+			}
+		if (aFunction == EPhHalPowerVibra)
+			{
+			A64Vibra((TLinAddr)a1 != 0);
+			return KErrNone;
+			}
+		if (aFunction == EPhHalPowerGuardPing)
+			{
+			__atomic_add_fetch(&gA64UiPings, 1, __ATOMIC_RELAXED);
+			return KErrNone;
+			}
+		if (aFunction == EPhHalPowerGuardTimeout)
+			{	// the developer menu's boot-guard timeout in seconds, 30..3600
+			const TInt secs = (TInt)(TLinAddr)a1;
+			if (secs < 30 || secs > 3600)
+				return KErrArgument;
+			gA64UiBootGuardS = (TUint32)secs;
+			return KErrNone;
+			}
+		if (aFunction == EPhHalPowerBattery)
+			{	// HWRM's power-state plug-in: [0] fuel %, [1] charging, [2] mV, [3] VBUS/ACIN present
+			TInt out[4] = { BattLast[3], BattChargeFlowing(BattLast), BattLast[2], (BattLast[0] & 0xA0) != 0 };
+			if (BattLast[2] <= 0)
+				return KErrNotReady;
+			Kern::InfoCopy(*(TDes8*)a1, TPtrC8((const TUint8*)out, sizeof(out)));
 			return KErrNone;
 			}
 		return KErrNotSupported;
@@ -69,24 +140,46 @@ extern "C" TInt A64PmicPowerOff();
 static TDfcQue* BattQ;
 static TDfc* BattDfc;
 static NTimer* BattTimer;
+static void BattPowerOff(const char* aWhy)
+	{
+	Kern::Printf("[batt64] POWER OFF: %s", aWhy);
+	const TInt rp = A64PmicPowerOff();
+	Kern::Printf("[batt64] power-off FAILED r %d", rp);
+	}
+// every 5 s, as the 32-bit board's A64BatteryTick: the thermal check, the charger re-assert (BC detection at plug-in
+// resets the input limit), the battery read with its low-battery guard
 static void BattRun(TAny*)
 	{
-	static TInt n, low;
+	static TInt n, low, lastInput = -1;
+	if (n == 0)
+		{
+		const TInt rc = A64PmicChargeSetup();
+		const TInt ri = A64PmicChargeAssert();		// + the TS pin (temperature gate off) and the input limit
+		const TInt rt = A64ThsInit();
+		Kern::Printf("[batt64] charger setup r %d, input REG84/2F/35/30 at boot %08x, thermal init r %d", rc, ri, rt);
+		}
+	else
+		{
+		if (A64ThsTick())							// 110 C twice in a row
+			BattPowerOff("thermal critical, >= 110 C");
+		const TInt in = A64PmicChargeAssert();
+		if (in >= 0 && lastInput >= 0 && (in & 3) != (lastInput & 3))
+			Kern::Printf("[batt64] input changed %08x -> %08x", lastInput, in);
+		if (in >= 0)
+			lastInput = in;
+		}
 	TInt b[6];
 	const TInt r = A64PmicReadBatt(b);
 	if (r == KErrNone)
-		A64StatusBattery(b[3], b[4] > 0, b[2]);		// fuel %, charge current flowing, mV
+		{
+		memcpy(BattLast, b, sizeof(b));
+		A64StatusBattery(b[3], BattChargeFlowing(b), b[2]);	// fuel %, charge current flowing, mV
+		}
 	if (n++ == 0)
 		Kern::Printf("[batt64] first read r %d: %d mV, %d %%, charge %d mA", r, b[2], b[3], b[4]);
-	const TInt KBattOffMv = 3300;
-	const TBool charging = (b[1] & 0x40) || b[4] > 0;
-	low = (r == KErrNone && b[2] > 0 && b[2] < KBattOffMv && !charging) ? low + 1 : 0;
+	low = (r == KErrNone && b[2] > 0 && b[2] < KBattOffMv && !BattCharging(b)) ? low + 1 : 0;
 	if (low >= 2)
-		{
-		Kern::Printf("[batt64] POWER OFF: battery critical (%d mV), not charging", b[2]);
-		const TInt rp = A64PmicPowerOff();
-		Kern::Printf("[batt64] power-off FAILED r %d", rp);
-		}
+		BattPowerOff("battery critical, not charging");
 	BattTimer->OneShot(NKern::TimerTicks(5000));
 	}
 static void BattTick(TAny*) { BattDfc->Add(); }
