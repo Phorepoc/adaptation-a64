@@ -38,13 +38,21 @@
 // (hotplug) -- research/power-linux-modern.md section 3; the 2010 kernel sources named above.
 #include <kernel/kernel.h>
 #include <kernel/kern_priv.h>
+#ifndef __aarch64__
 #include <kernel/arm/arm.h>
+#endif
+#ifndef __aarch64__
 #include <platform.h>
-#include "syborg_priv.h"
+#include "syborg_priv.h"		// KHwBaseGicDist / KHwBaseGicCpu (arm64: a64_aboot.h's mapping)
+#endif
 #include <smppower/sample_idlehandler/smpidlehandler.h>
 
 extern "C" void ekseam_puts(const char* s);
 extern "C" void ekseam_puthex(unsigned v);
+#ifdef __aarch64__
+extern "C" TLinAddr A64GicDistVa();
+extern "C" TLinAddr A64GicCpuVa();
+#endif
 extern "C" TUint32 TheTickReload;			// interrupts.cpp: CNTFRQ/1000, the 1 ms tick's compare increment
 extern TLinAddr RomHeaderAddress;			// plat_priv.h: the bootstrap's / ROM header's linear address
 // CORE RETIREMENT IS OPT-IN (boots 627-644: the retire path stalls core 1 silently): off unless A64DEFS=-DA64_RETIRE
@@ -53,6 +61,16 @@ extern TLinAddr RomHeaderAddress;			// plat_priv.h: the bootstrap's / ROM header
 // SetNumberOfActiveCpus returns at once; idle tick suppression is unaffected.
 #if (defined(A64_RETIRE) || defined(A64_CC_TEST)) && !defined(A64_NO_RETIRE)
 #define A64_RETIRE_ON
+#endif
+// THE ARM64 KERNEL (2026-12-01) builds this file for tick suppression alone: its tick model is the 32-bit board's (CPU 0's
+// CNTP = the system tick on a fixed CVAL phase, adaptation-arm64 aboot.cpp), the framework's ARM assembly is
+// idlehelper_gicv2.cpp there. Core retirement saves and restores the ARM32 register set (Arm::SaveState,
+// APBootCodeEntry): not on arm64 -- every ERetire is refused, as on a 32-bit board whose retirement is not ready.
+#ifdef __aarch64__
+#undef A64_RETIRE_ON
+#undef A64_CC_TEST
+#define A64_NO_RETIRE_CODE
+struct SPerCpuUncached;
 #endif
 extern "C" void A64SdFlushNow(TInt aStage);	// a64_glue.cpp: flush the SD log (THREAD context only)
 extern "C" void A64SdFlushIfDirty(TInt aStage);
@@ -64,6 +82,7 @@ extern "C" void A64SdFlushIfDirty(TInt aStage);
 // after PSCI CPU_ON + APBootCodeEntry restored the register set -- r13_svc in the set is the wrapper's sp, so the
 // second return pops the very same frame (its memory survived: the retired core flushed its L1 to DRAM and only
 // the core was powered off). ARM state throughout (APBootCodeEntry's final `LDM {pc}^` does not interwork).
+#ifndef A64_NO_RETIRE_CODE
 extern "C" void PheSaveCore(SFullArmRegSet& aRegs) __attribute__((returns_twice));
 asm(".pushsection .text.PheSaveCore,\"ax\",%progbits\n"
 	".arm\n"
@@ -75,6 +94,7 @@ asm(".pushsection .text.PheSaveCore,\"ax\",%progbits\n"
 	"	bl	_ZN3Arm9SaveStateER14SFullArmRegSet\n"
 	"	pop	{r4-r12,pc}\n"
 	".popsection\n");
+#endif
 
 #ifdef __SMP__
 
@@ -82,6 +102,30 @@ namespace
 {
 // ---------------------------------------------------------------------------------------------------------------
 // generic-timer + PSCI primitives
+#ifdef __aarch64__
+inline TUint64 CntPct()
+	{
+	TUint64 v;
+	asm volatile("isb; mrs %0, cntpct_el0" : "=r"(v) : : "memory");
+	return v;
+	}
+inline TUint64 CntpCval()
+	{
+	TUint64 v;
+	asm volatile("mrs %0, cntp_cval_el0" : "=r"(v));
+	return v;
+	}
+inline void SetCntpCval(TUint64 aV)
+	{
+	asm volatile("msr cntp_cval_el0, %0\n\tisb" : : "r"(aV) : "memory");
+	}
+inline TUint32 CntpCtl()
+	{
+	TUint64 v;
+	asm volatile("mrs %0, cntp_ctl_el0" : "=r"(v));
+	return (TUint32)v;
+	}
+#else
 inline TUint64 CntPct()
 	{
 	TUint32 lo, hi;
@@ -105,6 +149,9 @@ inline TUint32 CntpCtl()
 	return v;
 	}
 
+#endif
+
+#ifndef A64_NO_RETIRE_CODE
 const TUint32 KPsciCpuOff = 0x84000002u, KPsciCpuOn = 0x84000003u, KPsciAffinityInfo = 0x84000004u;
 const TInt KPsciAlreadyOn = -4;
 const TUint32 KShimBase = 0x40200000u;		// a64.inc KHwShimBase: the AArch64 entry shim (PSCI CPU_ON's entry)
@@ -130,6 +177,7 @@ void CleanRange(const void* aP, TUint aN)
 		asm volatile("mcr p15, 0, %0, c7, c10, 1" : : "r"(a) : "memory");		// DCCMVAC
 	asm volatile("dsb" : : : "memory");
 	}
+#endif
 
 // BREADCRUMBS: where each core is in the retire path, as plain memory (the 'ekseam' log is a char-at-a-time ring shared
 // by all cores without a lock and its quiet filter keeps ONE global drop flag: a retiring core's pieces get lost while
@@ -178,6 +226,7 @@ inline void DiagDelay(TUint aMs)
 
 // ---------------------------------------------------------------------------------------------------------------
 // per-core retire state
+#ifndef A64_NO_RETIRE_CODE
 const TUint32 KResumeMagic = 0x53524850u;	// 'PHRS' (the shim checks it)
 const TInt KCpus = 4;
 
@@ -204,6 +253,7 @@ SRetire Ret[KCpus];
 // the MMU off); static kernel data, cached -> cleaned before the power goes
 TUint8 RegSet[KCpus][1024] __attribute__((aligned(1024)));
 
+#endif
 TUint32 BootCodePhys;					// APBootCodeEntry (from SSuperPageBase iReserved[0])
 TUint32 PageDirPhys;					// the AP boot page directory
 TUint32 CodeOffset;						// linear - physical of the AP boot code (iR2)
@@ -223,7 +273,9 @@ const TInt KMinIdleTicks = 2;
 const TInt KMaxIdleTicks = 2000;		// at most 2 s per sleep
 const TUint32 KTooCloseToTick = 4800;	// 200 us: the tick is too close to move
 
+#ifndef A64_NO_RETIRE_CODE
 static_assert(sizeof(SFullArmRegSet) <= 1024, "RegSet[] slot too small");
+#endif
 
 void RetireOrRefuse(TInt aCpu, SPerCpuUncached* aU) __attribute__((noinline));
 }
@@ -334,10 +386,17 @@ namespace
 {
 void RetireOrRefuse(TInt aCpu, SPerCpuUncached* aU)
 	{
+#ifdef A64_NO_RETIRE_CODE
+	(void)aU;
+	Cr(aCpu, 5);
+	if (ETrue)
+		{
+#else
 	SRetire& R = Ret[aCpu];
 	Cr(aCpu, 5);
 	if (aCpu == 0 || aCpu >= KCpus || !RetireReady || !R.iRecPhys)
 		{
+#endif
 		++Refusals;
 		Cr(aCpu, 6);
 		if (Refusals <= 3)
@@ -346,6 +405,7 @@ void RetireOrRefuse(TInt aCpu, SPerCpuUncached* aU)
 			}
 		return;
 		}
+#ifndef A64_NO_RETIRE_CODE
 	SFullArmRegSet& rs = *(SFullArmRegSet*)RegSet[aCpu];
 	ekseam_puts("[EKERN][power] retire cpu "); ekseam_puthex((unsigned)aCpu); ekseam_puts(": saving state\n");
 	DiagDelay(6);
@@ -439,9 +499,11 @@ void RetireOrRefuse(TInt aCpu, SPerCpuUncached* aU)
 	asm volatile("dsb" : : : "memory");
 	ekseam_puts("[EKERN][power] cpu "); ekseam_puthex((unsigned)aCpu); ekseam_puts(" back, wake us="); ekseam_puthex(LatencyUsLast);
 	ekseam_puts("\n");
+#endif
 	}
 }
 
+#ifndef A64_NO_RETIRE_CODE
 // ---------------------------------------------------------------------------------------------------------------
 // the kernel's power-up request (SVariantInterfaceBlock::iCpuPowerUpFn): CCInitiatePowerUp, thread context
 static void A64CpuPowerUp(TInt aCpu, SPerCpuUncached* aU)
@@ -495,6 +557,7 @@ extern "C" TCpuPowerUpFn A64CpuPowerUpFn()
 	return &A64CpuPowerUp;
 #endif
 	}
+#endif
 
 #ifdef A64_CC_TEST
 // Unattended test of core retirement (A64DEFS=-DA64_CC_TEST; the governor's screen-off policy is off then): 20 s after
@@ -643,7 +706,11 @@ extern "C" TInt A64IdleStart()
 	NKern::ThreadEnterCS();
 	TheHandler = new DA64IdleHandler;
 	if (TheHandler)
+#ifdef __aarch64__
+		TheHandler->Initialise(A64GicDistVa(), A64GicCpuVa());	// (the arm64 kernel's GIC mapping, a64_aboot.h)
+#else
 		TheHandler->Initialise(KHwBaseGicDist, KHwBaseGicCpu);		// binds the idle handler (Arm::SetIdleHandler)
+#endif
 	else
 		r = KErrNoMemory;
 	NKern::ThreadLeaveCS();

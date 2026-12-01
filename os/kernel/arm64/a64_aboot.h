@@ -179,6 +179,9 @@ static void A64FbDump(const char* aWhy, u64 t)
 #endif
 
 static void BoardSafeReset();
+// the GIC's virtual addresses for the SMP idle framework (power/a64_idle.cpp, DSMPIdleHandler::Initialise)
+extern "C" TLinAddr A64GicDistVa() { return (TLinAddr)gicd; }
+extern "C" TLinAddr A64GicCpuVa() { return (TLinAddr)gicc; }
 static const char* volatile gA64ForceStop;
 extern "C" volatile TUint32 gA64UiPings, gA64UiBootGuardS;	// a64_dispglue.cpp (the power HAL's guard functions)
 #ifndef A64_LIVE_GUARD_S
