@@ -55,7 +55,9 @@ static const TRomEntry* FindIn(const TRomDir* aDir, const char* aName)
 		{
 		const TRomEntry* e = (const TRomEntry*)p;
 		if (NameIs(e, aName)) return e;
-		p += (sizeof(TRomEntry) - 2 + e->iNameLength * 2 + 3) & ~3u;
+		// the next entry: the name's end, aligned for iAddressLin (4 bytes on the 32-bit ROM; 8 on the LP64 ROM, whose
+		// iName sits at 18 -- sizeof(TRomEntry) - 2 is 22 there and walked off the directory after the first entry)
+		p += (_FOFF(TRomEntry, iName) + e->iNameLength * 2 + sizeof(TLinAddr) - 1) & ~(sizeof(TLinAddr) - 1);
 		}
 	return 0;
 	}
