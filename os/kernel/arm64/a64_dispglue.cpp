@@ -34,10 +34,12 @@ extern "C" void kputs(const char* s);
 extern "C" void ekseam_puts(const char* s) { kputs(s); }
 extern "C" void ekseam_puthex(unsigned v)
 	{
-	char b[9];
+	// as ekern_seam.cpp: "0x" + 8 digits + the line end (each hex value closes its line)
+	char b[12];
+	b[0] = '0'; b[1] = 'x';
 	for (TInt i = 0; i < 8; ++i)
-		b[i] = "0123456789abcdef"[(v >> (28 - 4 * i)) & 15];
-	b[8] = 0;
+		b[2 + i] = "0123456789abcdef"[(v >> (28 - 4 * i)) & 15];
+	b[10] = 10; b[11] = 0;
 	kputs(b);
 	}
 // The CPU frequency governor (power/a64_cpufreq.cpp, power plan P3) and the SMP idle handler (power/a64_idle.cpp, P5:
