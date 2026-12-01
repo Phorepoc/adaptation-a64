@@ -151,7 +151,9 @@ extern "C" struct sk_buff* shim_alloc_skb(unsigned size)
 	const unsigned total = sizeof(sk_buff) + 8 + size + 512;
 	sk_buff* s = (sk_buff*)Kern::AllocZ((TInt)total);
 	if (!s) return 0;
-	s->head = (TUint8*)(((TLinAddr)(s + 1) + 7) & ~7u);
+	// ~(TLinAddr)7, never ~7u: on LP64 the 32-bit mask zero-extends and cleared the pointer's top half (2026-12-01:
+	// the first scan's probe copy faulted at FAR 0x8033CCE8 = a kernel heap address cut to 32 bits)
+	s->head = (TUint8*)(((TLinAddr)(s + 1) + 7) & ~(TLinAddr)7);
 	s->data = s->tail = s->head; s->end = s->head + size; s->len = 0;
 	return s;
 	}
