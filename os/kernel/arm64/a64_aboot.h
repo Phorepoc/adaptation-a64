@@ -179,6 +179,7 @@ static void A64FbDump(const char* aWhy, u64 t)
 #endif
 
 static void BoardSafeReset();
+static const char* volatile gA64ForceStop;
 static inline void BoardTickLate(u64 t)
 	{
 #ifdef A64_EARLY_FLUSH
@@ -191,6 +192,8 @@ static inline void BoardTickLate(u64 t)
 			stop = "the slot B trial's time is up";
 		else if (t > A64_IDLE_STALL_MS && t - gA64LastIdle > A64_IDLE_STALL_MS)
 			stop = "no core idled";
+		else if (gA64ForceStop)
+			stop = gA64ForceStop;		// (BoardTickAp: CPU 0's tick stopped; this runs on the CPU that noticed)
 		if (stop)
 			{
 			kputs("[wdog64] "); kputs(stop); kputs(" at tick "); kputdec(t); kputs(" (last idle "); kputdec(gA64LastIdle);
@@ -229,6 +232,48 @@ static inline void BoardTickLate(u64 t)
 		}
 	Flush();
 	BoardSafeReset();
+	}
+
+// CPU 0 stuck with interrupts masked stops its tick: no watchdog feed, so WDOG0 resets the board 16 s later with the
+// log still in RAM -- a blind boot (slot B 3437, 2026-12-01: the output ended at ~17 s, the replay was the previous
+// run's). Every other CPU still ticks: the first to see gTicks unchanged for A64_TICK_STALL_MS of its own ticks
+// reports where CPU 0 was at its last tick (and the others), then runs the trial's stop path itself (the screen dump,
+// the final SD flush, our own reset), counting its own ticks.
+#ifndef A64_TICK_STALL_MS
+#define A64_TICK_STALL_MS 2000
+#endif
+#define BOARD_HAS_TICK_AP 1
+static void BoardTickAp(TSubScheduler& ss)
+	{
+	static volatile u32 owner;			// 1 + the CPU that took over; 0 = CPU 0 alive
+	static u64 lastT[4]; static u32 still[4];
+	static u64 synth;
+	const TInt c = ss.iCpuNum & 3;
+	const u32 me = (u32)c + 1;
+	const u32 o = __atomic_load_n(&owner, __ATOMIC_ACQUIRE);
+	if (o && o != me)
+		return;
+	if (!o)
+		{
+		const u64 t = gTicks;
+		if (t == 0 || t != lastT[c]) { lastT[c] = t; still[c] = 0; return; }
+		if (++still[c] < A64_TICK_STALL_MS)
+			return;
+		u32 zero = 0;
+		if (!__atomic_compare_exchange_n(&owner, &zero, me, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+			return;
+		gPrintLock = 0;					// (CPU 0 may have stopped inside a print, holding the lock)
+		kputs("\n[wdog64] CPU 0's tick stopped at tick "); kputdec(t); kputs(" (seen from CPU "); kputdec((u64)c);
+		kputs(")\n");
+		for (TInt i = 0; i < 4; i++)
+			{
+			kputs("[wdog64]   cpu "); kputdec((u64)i); kputs(" last tick: pc "); kputhex(gTickPc[i]); kputs(" lr ");
+			kputhex(gTickLr[i]); kputs(" nthread "); kputhex(gTickThread[i]); kputs("\n");
+			}
+		gA64ForceStop = "CPU 0's tick stopped";
+		synth = t;
+		}
+	BoardTickLate(++synth);
 	}
 
 static void BoardSafeReset()
