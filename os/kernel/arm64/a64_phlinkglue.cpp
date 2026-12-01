@@ -221,6 +221,7 @@ static TUint64 ProfCpuTime(NThread* aT, TUint64 aNow)		// a64_dispglue.cpp's Cpu
 			t += aNow - aT->iLastStartTime.i64;
 	return t;
 	}
+extern "C" TUint64 Lp64FreeRamInBytes();	// kernel-lp64 flexible mmu.cpp (exact; Kern::FreeRamInBytes saturates)
 extern "C" TInt A64ProfileSnapshot(TUint8* aBuf, TInt aMax)
 	{
 	TInt n = 0;
@@ -275,7 +276,7 @@ extern "C" TInt A64ProfileSnapshot(TUint8* aBuf, TInt aMax)
 		}
 	chks.Signal();
 	n = ProfPut(aBuf, aMax, n, "M ");
-	n = ProfHex(aBuf, aMax, n, (TUint64)Kern::FreeRamInBytes() >> 10);
+	n = ProfHex(aBuf, aMax, n, Lp64FreeRamInBytes() >> 10);
 	n = ProfHex(aBuf, aMax, n, (TUint64)K::Allocator->Size() >> 10);
 	n = ProfPut(aBuf, aMax, n, "\n");
 	NKern::ThreadLeaveCS();

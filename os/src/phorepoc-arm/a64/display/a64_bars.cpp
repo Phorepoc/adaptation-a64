@@ -24,6 +24,9 @@ extern "C" void A64PanelChanged();	// a64_display.cpp: a capture copies the bars
 // in every function that draws: counts the change when the drawing is done, whichever way it returns
 struct TPanelDrawn { ~TPanelDrawn() { A64PanelChanged(); } };
 extern "C" TInt A64CpuBusy(TUint64* aLastNow, TUint64* aLastIdle, TUint* aBusy, TInt aMax);
+#if defined(__SYMBIAN_LP64__)
+extern "C" TUint64 Lp64FreeRamInBytes();	// kernel-lp64 flexible mmu.cpp: exact (the TInt APIs saturate at 2 GB)
+#endif
 #ifdef A64_GOLDEN
 extern "C" TBool A64SdTransfer(TUint aSector, TUint aCount, TUint32* aBuf, TBool aWrite);
 extern "C" TInt A64SlotRearm();
@@ -311,7 +314,11 @@ static void Sample()
 		sum += CpuNow[c];
 		}
 	CpuAvg = NCpus ? sum / NCpus : 0;
+#if defined(__SYMBIAN_LP64__)
+	RamFreeKB = (TUint)(Lp64FreeRamInBytes() >> 10);
+#else
 	RamFreeKB = (TUint)(Kern::FreeRamInBytes() >> 10);
+#endif
 	CpuHist[HistN % KSpark] = (TUint8)CpuAvg;
 	RamHist[HistN % KSpark] = (TUint8)(RamTotalKB ? 100 - (TUint64)RamFreeKB * 100 / RamTotalKB : 0);	// used %
 	++HistN;
@@ -627,6 +634,9 @@ extern "C" void A64BarsStart()
 	TMemoryInfoV1Buf mi;
 	if (Kern::HalFunction(EHalGroupKernel, EKernelHalMemoryInfo, &mi, NULL) == KErrNone)
 		RamTotalKB = (TUint)(mi().iTotalRamInBytes >> 10);
+#if defined(__SYMBIAN_LP64__)
+	RamTotalKB = (TUint)(TheSuperPage().iTotalRamSize >> 10);	// the HAL TInt saturates at 2 GB (3 GB phone)
+#endif
 	NKern::ThreadLeaveCS();
 	if (!BarsDfc)
 		return;
