@@ -346,6 +346,35 @@ static inline void BoardEarlyInit()
 	for (volatile char* p = __bss_zero_start; p < __bss_zero_end; ++p) *p = 0;
 	}
 
+// The RAM above the board's first bank (adaptation-arm64 aboot.cpp BOARD_HAS_EXTRA_RAM): the DRAM size U-Boot's SPL
+// set up, read back from the A64 DRAM controller (MCTL_COM, PA 0x01C62000: CR = rank 0, +4 = rank 1), as U-Boot's
+// dram_sunxi_dw.c writes them -- bit 0 dual rank, bit 2 eight banks, [7:4] row bits - 1, [11:8] fls(page size) - 4
+// (page = bytes per row across the bus). The A64 decodes DRAM at PA 1 GB..4 GB, so at most 3 GB. The first bank
+// ends below the crumb page (A64_CRUMB_PA, read by golden after a reset): the extra bank starts after it.
+// 2026-12-01: the 64-bit kernel had 834 MB on a 3 GB phone. Prints the raw registers (checked against the phone).
+#define BOARD_HAS_EXTRA_RAM 1
+static TBool gA64RamCapped;		// the card's boot config set the RAM size (BoardPlatform)
+static u64 A64RankBytes(u32 cr)
+	{
+	const u32 rows = ((cr >> 4) & 0xF) + 1, page = 1u << (((cr >> 8) & 0xF) + 3), banks = (cr & (1u << 2)) ? 8 : 4;
+	return (u64)page * banks << rows;
+	}
+static TInt BoardExtraRam(u64* aBase, u64* aEnd, TInt aMax)
+	{
+	const volatile u32* com = (const volatile u32*)PA2VA(0x01C62000UL);
+	const u32 cr0 = com[0], cr1 = com[1];
+	const u64 r0 = A64RankBytes(cr0), r1 = (cr0 & 1) ? A64RankBytes(cr1 ? cr1 : cr0) : 0;
+	u64 size = r0 + r1;
+	Trace("A64 DRAM CR (rank 0)", cr0); Trace("A64 DRAM CR (rank 1)", cr1); Trace("A64 DRAM size from CR", size);
+	if (size > (3ull << 30)) size = 3ull << 30;	// the A64's DRAM window
+	if (gA64RamCapped) { kputs("  [aboot] the boot config sets the RAM size: no RAM above the first bank\n"); return 0; }
+	const u64 top = 0x40000000ull + size, base = A64_CRUMB_PA + 0x1000;
+	if (aMax < 1 || size < (1ull << 30) || top <= base)
+		{ kputs("  [aboot] no RAM above the first bank\n"); return 0; }
+	aBase[0] = base; aEnd[0] = top;
+	return 1;
+	}
+
 static void BoardPlatform(u64 dtb_pa, u64& ramBase, u64& ramTop)
 	{
 	// no DTB from the loader: the board's DRAM, the A64's GIC-400
@@ -363,6 +392,8 @@ static void BoardPlatform(u64 dtb_pa, u64& ramBase, u64& ramTop)
 		const u64 top = ramBase + ((u64)mb << 20);
 		if (ok && top < ramTop)
 			ramTop = top;
+		if (ok)
+			gA64RamCapped = TRUE;	// the user's RAM size: no extra bank above it (BoardExtraRam)
 		Trace("A64 boot config RAM MB", mb);
 		if (!ok) kputs("  [aboot] the boot config's RAM size is not a multiple of 256 MB in 512..2816: the default\n");
 		else if (top > ramTop) kputs("  [aboot] the boot config's RAM size is above the board's ceiling: the ceiling\n");
