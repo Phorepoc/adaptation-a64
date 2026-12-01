@@ -313,7 +313,8 @@ static const SBoardMap KBoardMaps[] =
 	{
 	{ PA2VA(0x01C0F000UL), 0x01C0F000UL, KPageSize, 0 },		// SMHC0 (the SD log, the block driver)
 	{ PA2VA(0x01C20000UL), 0x01C20000UL, KPageSize, 0 },		// CCU + PIO + WDOG0
-	{ PA2VA(0x01C28000UL), 0x01C28000UL, KPageSize, 0 },		// UART0
+	{ PA2VA(0x01C28000UL), 0x01C28000UL, KPageSize, 0 },		// UART0 (+ UART1..3: Bluetooth, the modem)
+	{ PA2VA(0x01F02000UL), 0x01F02000UL, KPageSize, 0 },		// R_PIO (+0xC00; the drivers' KHwBaseRPio)
 	{ PA2VA(0x01C81000UL), 0x01C81000UL, 2 * KPageSize, 0 },	// GICD + GICC
 	{ A64_CRUMB_KVA, A64_CRUMB_PA, KPageSize, 1 },			// the crumb page (RAM)
 	};

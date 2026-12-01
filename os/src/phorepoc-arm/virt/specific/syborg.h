@@ -40,7 +40,21 @@ const TUint KHwLinSeparation	= 0x1000;
 const TInt KMsTickPeriod	= 1000;	// VIRT/A64: the tick is the generic timer at 1 ms (CNTFRQ/1000); Syborg's 10000 = its
 							// 100 Hz timer, kept by mistake = every NTimer 10x early (phone clock ran 6.5x fast, 2026-10-06)
 
-#ifdef __A64__
+#if defined(PHE_A64) && defined(__aarch64__)
+// the A64 under the arm64 kernel (os/kernel/arm64): the same banks as the 32-bit build's below, at the arm64 kernel's
+// I/O addresses -- VA = PA + 0xFFFFFF8000000000 (adaptation-arm64 board/aboot.cpp KVA_OFF), each page mapped by
+// a64_aboot.h KBoardMaps
+const TLinAddr KA64IoVa				= 0xFFFFFF8000000000ul;
+const TLinAddr KHwBaseGicDist		= KA64IoVa + 0x01C81000;	// GIC-400
+const TLinAddr KHwBaseGicCpu		= KA64IoVa + 0x01C82000;
+const TLinAddr KHwBaseUart0			= KA64IoVa + 0x01C28000;	// 16550 (UART1..3 = +0x400 each, the same page)
+const TLinAddr KHwBaseCcuPio		= KA64IoVa + 0x01C20000;	// CCU +0, PIO +0x800
+const TLinAddr KHwBaseRPio			= KA64IoVa + 0x01F02000;	// R_PIO at +0xC00
+const TLinAddr KHwBaseUart1			= KHwBaseUart0;
+const TLinAddr KHwBaseUart2			= KHwBaseUart0;
+const TLinAddr KHwBaseUart3			= KHwBaseUart0;
+const TUint KUartLsr = 0x14, KUartLsrThre = 0x20;		// 16550, 32-bit register stride
+#elif defined(__A64__)
 // A64 (BOARD=a64, src/phorepoc-arm/a64): the same variant on the Allwinner A64. Linear addresses of
 // its bootstrap's HW banks (a64/bootstrap/a64.inc GetHwBanks order), KPrimaryIOBase + n * 4K
 const TUint KHwBaseGicDist			= KHwBasePeripherals + 0x00*KHwLinSeparation;	// GIC-400
