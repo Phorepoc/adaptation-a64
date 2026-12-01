@@ -284,13 +284,16 @@ static inline void BoardTickLate(u64 t)
 
 // CPU 0 stuck with interrupts masked stops its tick: no watchdog feed, so WDOG0 resets the board 16 s later with the
 // log still in RAM -- a blind boot (slot B 3437, 2026-12-01: the output ended at ~17 s, the replay was the previous
-// run's). Every other CPU still ticks: the first to see gTicks unchanged for A64_TICK_STALL_MS of its own ticks
+// run's). CPU 1's watch tick (every ARM64_AP_WATCH_MS) sees gTicks unchanged for A64_TICK_STALL_MS and
 // reports where CPU 0 was at its last tick (and the others), then runs the trial's stop path itself (the screen dump,
 // the final SD flush, our own reset), counting its own ticks.
 #ifndef A64_TICK_STALL_MS
 #define A64_TICK_STALL_MS 2000
 #endif
 #define BOARD_HAS_TICK_AP 1
+#ifndef ARM64_AP_WATCH_MS
+#define ARM64_AP_WATCH_MS 1	// ms per BoardTickAp call (adaptation-arm64 aboot.cpp: CPU 1's 100 ms watch tick)
+#endif
 static void BoardTickAp(TSubScheduler& ss)
 	{
 	{ static u64 apT[4]; const TInt hc = ss.iCpuNum & 3; A64HotNote(ss, ++apT[hc], gTickPc[hc], gTickLr[hc]); }
@@ -306,7 +309,7 @@ static void BoardTickAp(TSubScheduler& ss)
 		{
 		const u64 t = gTicks;
 		if (t == 0 || t != lastT[c]) { lastT[c] = t; still[c] = 0; return; }
-		if (++still[c] < A64_TICK_STALL_MS)
+		if ((still[c] += ARM64_AP_WATCH_MS) < A64_TICK_STALL_MS)
 			return;
 		u32 zero = 0;
 		if (!__atomic_compare_exchange_n(&owner, &zero, me, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
@@ -320,9 +323,9 @@ static void BoardTickAp(TSubScheduler& ss)
 			kputhex(gTickLr[i]); kputs(" nthread "); kputhex(gTickThread[i]); kputs("\n");
 			}
 		gA64ForceStop = "CPU 0's tick stopped";
-		synth = t;
+		synth = t - t % ARM64_AP_WATCH_MS;	// (on the watch tick's grid: BoardTickLate's t % n / t == n checks)
 		}
-	BoardTickLate(++synth);
+	BoardTickLate(synth += ARM64_AP_WATCH_MS);
 	}
 
 static void BoardSafeReset()
