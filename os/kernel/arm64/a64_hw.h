@@ -102,6 +102,21 @@ static int sd_write(u32 sector, const u32* data)
 	return sd_wait_clear(0x3C, 1u << 9);
 	}
 static void hexto(char* p, u32 v) { for (int i = 0; i < 8; i++) p[i] = "0123456789abcdef"[(v >> (28 - 4 * i)) & 15]; }
+/* the log's header alone, length 0 and stage 1 ("started, nothing flushed yet"), written as the kernel starts: a slot B
+   boot that dies before its first flush then leaves THIS on the card, never the previous boot's complete (stage 9) log
+   -- golden A replays whatever is there, and on 2026-12-01 four stale replays of one older log were read as fresh */
+static int sd_log_mark_started()
+	{
+	static u32 sec[128];
+	char* h = (char*)sec;
+	SD(0x00) = (SD(0x00) & ~(1u << 5)) | (1u << 1) | (1u << 2);	/* DMA off; FIFO + DMA reset (as SdRecover) */
+	sd_wait_clear(0x00, (1u << 1) | (1u << 2));
+	memclr(sec, sizeof(sec));
+	const char* t = "PHORELOG tot=xxxxxxxx stage=xxxxxxxx flush=xxxxxxxx ring\n";
+	for (u32 i = 0; i < 57; i++) h[i] = t[i];
+	hexto(h + 13, 0); hexto(h + 28, 1); hexto(h + 43, 0);
+	return sd_write(A64_SDLOG_SECTOR, sec);
+	}
 static int sd_log_flush()
 	{
 	static u32 sec[128];
