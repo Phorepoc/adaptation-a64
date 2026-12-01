@@ -59,8 +59,13 @@ static TUint UpFill, UpLen, UpDone, UpSum, UpNext;
 static TBool UpOk;
 static TUint32 UpStartTick, UpWriteTicks;
 
+// an upload in progress (as a64_glue.cpp): the CPU governor holds its frequency while one streams
+static volatile TUint32 UpActiveSince;
+extern "C" TBool A64UploadActive() { return UpActiveSince != 0; }
+
 static void UpReset(TUint aFirstSector, TUint aLen)
 	{
+	UpActiveSince = NKern::TickCount() | 1;
 	UpLen = aLen; UpDone = 0; UpFill = 0; UpNext = aFirstSector; UpOk = ETrue;
 	memclr(UpBuf, sizeof(UpBuf));
 	}
@@ -110,6 +115,7 @@ extern "C" TInt A64SlotUploadData(const TUint8* aData, TInt aLen)
 extern "C" TInt A64SlotUploadEnd(TUint* aSum)
 	{
 	UpFlush();
+	UpActiveSince = 0;
 	const TUint32 tStream = NKern::TickCount();
 	if (!UpOk)
 		return KErrCorrupt;
@@ -167,6 +173,7 @@ extern "C" TInt A64SlotPatchBegin(TUint aOff, TUint aLen)
 extern "C" TInt A64SlotPatchEnd()
 	{
 	UpFlush();
+	UpActiveSince = 0;
 	return UpOk ? KErrNone : KErrCorrupt;
 	}
 
