@@ -37,7 +37,7 @@ __wrap_usbd_get_page(struct usb_page_cache *pc, usb_frlength_t offset, struct us
 void
 bus_space_barrier(bus_space_tag_t space, bus_space_handle_t handle, bus_size_t offset, bus_size_t length, int flags)
 {
-	__asm__ volatile("dsb" ::: "memory");
+	__asm__ volatile("dsb sy" ::: "memory");	/* (ARMv7 and AArch64 alike) */
 }
 
 /* phe_usb_fdt.c (the aw_usbphy stand-ins); weak: the bench and boards without a PHY to set up leave it out */

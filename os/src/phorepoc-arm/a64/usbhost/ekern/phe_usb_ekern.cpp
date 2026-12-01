@@ -120,7 +120,7 @@ static void TickFn(TAny*)
 
 static void Isr(TAny* aIrq)
 	{
-	Interrupt::Disable((TInt)aIrq);
+	Interrupt::Disable((TInt)(TLinAddr)aIrq);	// (the IRQ number travels in the pointer)
 	gServiceDfc->Add();
 	}
 
@@ -286,7 +286,7 @@ extern "C" void phe_usb_irq_attach(int aIrq)
 #endif
 	if (aIrq < 0 || gIrqCount >= 4)
 		return;
-	if (Interrupt::Bind(aIrq, Isr, (TAny*)aIrq) == KErrNone)
+	if (Interrupt::Bind(aIrq, Isr, (TAny*)(TLinAddr)aIrq) == KErrNone)
 		{
 		gIrq[gIrqCount++] = aIrq;
 		Interrupt::Enable(aIrq);

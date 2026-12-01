@@ -60,7 +60,7 @@ public:
 		{
 		gRing.iHead = gRing.iTail = 0;
 		iStarted = ETrue;
-		Mk(0, 4, "PDD Start (the LDD begins receiving)", (TUint)iLdd);
+		Mk(0, 4, "PDD Start (the LDD begins receiving)", (TUint)(TLinAddr)iLdd);
 		return phe_usb_net_up(0) == 0 ? KErrNone : KErrNotReady;	// IFF_UP + cdce_init: the bulk transfers start
 		}
 	virtual void Stop(TStopMode)
@@ -159,7 +159,7 @@ public:
 		if (!p)
 			return KErrNoMemory;
 		gPdd = p;
-		Mk(6, 4, "PDD Create (the LDD opened it)", (TUint)p);
+		Mk(6, 4, "PDD Create (the LDD opened it)", (TUint)(TLinAddr)p);
 		return KErrNone;
 		}
 	virtual TInt Validate(TInt aUnit, const TDesC8*, const TVersion& aVer)

@@ -10,6 +10,9 @@
 #include <kernel/kern_priv.h>
 
 TInt InitExtension_usbcc();					// a64_usbcc.cpp (renamed)
+#ifdef A64_USBHOST
+TInt InitExtension_usbhost();				// usbhost/ekern/phe_usb_ekern.cpp: the FreeBSD USB host stack (board.env)
+#endif
 extern "C" TInt PhLinkStart();				// phlink.cpp
 extern "C" void A64BoardReboot();			// a64_aboot.h: SD log flush + PSCI reset
 
@@ -240,7 +243,13 @@ extern "C" void A64PhLinkStartAll()
 		Kern::Printf("[EKERN][slot] %s, slot B len=%08x", c[1] == KStTrying ? "running slot B (one-shot boot)" :
 			c[1] == KStGood ? "running slot B (good)" :
 			c[1] == KStBad ? "running slot A (back from slot B's one-shot boot)" : "running slot A", c[2]);
-	TInt r = InitExtension_usbcc();
+	TInt r;
+#ifdef A64_USBHOST
+	// the USB host first, as the 32-bit a64_glue.cpp starts it (the modem on USB1)
+	r = InitExtension_usbhost();
+	Kern::Printf("[EKERN][usb] usbhost (FreeBSD EHCI/OHCI on USB1) InitExtension r=%d", r);
+#endif
+	r = InitExtension_usbcc();
 	Kern::Printf("[phlink64] usbcc (A64 MUSB PSL + PIL) InitExtension r=%d", r);
 	if (r == KErrNone)
 		{
