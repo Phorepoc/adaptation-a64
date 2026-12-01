@@ -260,7 +260,7 @@ extern "C" unsigned long shim_jiffies(void)
 	if (!periodUs) periodUs = (TUint32)NKern::TickPeriod();
 	return (unsigned long)(((TUint64)NKern::TickCount() * periodUs) / 1000u);
 	}
-extern "C" TInt64 shim_ktime_ns(void)
+extern "C" int64_t shim_ktime_ns(void)	// (shim_rt.h's type: long on LP64, long long on ILP32 -- TInt64 is long long on both)
 	{
 	static TUint32 last = 0; static TUint64 high = 0; static TUint32 freq = 0;
 	if (!freq) freq = (TUint32)NKern::FastCounterFrequency();

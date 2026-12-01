@@ -48,7 +48,7 @@ SRCS=( "$FB/stand/usb/usb_busdma_loader.c" )
 # no LSE atomics, no FP/SIMD registers in kernel code)
 case "${USBHOST_ARCH:-arm}" in
   arm) ARCH=( -march=armv7-a -marm -mfloat-abi=soft -fno-short-enums -mno-unaligned-access ) ;;
-  arm64) ARCH=( -mcpu="${MCPU:-cortex-a53}" -mno-outline-atomics -mgeneral-regs-only -mcmodel=large -fno-stack-protector ) ;;
+  arm64) ARCH=( -mcpu="${MCPU:-cortex-a53}" -mno-outline-atomics -mgeneral-regs-only -mcmodel=large -fno-stack-protector -mstrict-align ) ;;
   *) echo "build_bsd.sh: USBHOST_ARCH '${USBHOST_ARCH}' is neither arm nor arm64" >&2; exit 1 ;;
 esac
 ARCH+=( -ffreestanding -fno-strict-aliasing -O2 -fno-pic -fno-common )

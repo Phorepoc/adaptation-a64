@@ -33,6 +33,24 @@ def macros(group, mmp_text):
 
 
 def main():
+    # --list <group dir>: one line per source, "<src>:<its mmp macros and renames>" -- the "path:flags" entries of an
+    # arm64 board's BOARD_RENFILES (adaptation-a64 os/kernel/arm64/board.env), which compiles them itself
+    if sys.argv[1:2] == ["--list"]:
+        group = sys.argv[2]
+        for mmp in MMPS:
+            text = read(os.path.join(group, mmp + ".mmp"))
+            defs = macros(group, text)
+            sp = ""
+            for line in text.splitlines():
+                m = re.match(r"\s*SOURCEPATH\s+(\S+)", line)
+                if m:
+                    sp = m.group(1)
+                    continue
+                m = re.match(r"\s*SOURCE\s+(\S+)", line)
+                if m:
+                    src = os.path.normpath(os.path.join(group, sp, m.group(1))).replace("\\", "/")
+                    print(src + ":" + " ".join(defs + RENAMES.get(m.group(1), [])))
+        return
     group, flags_file, jobs_file, outd = sys.argv[1:5]
     flags = [f for f in open(flags_file, "rb").read().decode("utf-8").split("\0") if f]
     jobs, seen = [], {}
