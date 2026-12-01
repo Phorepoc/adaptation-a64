@@ -27,8 +27,19 @@ extern "C" TInt A64PmicChargeAssert();
 extern "C" TInt A64ThsInit();					// power/a64_ths.cpp
 extern "C" TBool A64ThsTick();
 
-extern "C" void ekseam_puts(const char* s) { Kern::Printf("%s", s); }
-extern "C" void ekseam_puthex(unsigned v) { Kern::Printf("%08x", v); }
+// the 32-bit board's console contract: raw text, a line ends at the caller's newline (the drivers build one line out
+// of several puts / puthex calls). Until 2026-12-01 these went through Kern::Printf, which ends every call with a newline:
+// one line per fragment on arm64. aboot.cpp's kputs = the raw console under the print lock.
+extern "C" void kputs(const char* s);
+extern "C" void ekseam_puts(const char* s) { kputs(s); }
+extern "C" void ekseam_puthex(unsigned v)
+	{
+	char b[9];
+	for (TInt i = 0; i < 8; ++i)
+		b[i] = "0123456789abcdef"[(v >> (28 - 4 * i)) & 15];
+	b[8] = 0;
+	kputs(b);
+	}
 // The CPU frequency governor (power/a64_cpufreq.cpp, power plan P3, as the 32-bit board). Its core control retires idle
 // cores through the SMP idle handler (power/a64_idle.cpp, P5), not on this kernel yet: no core is retirement-ready.
 extern "C" TInt A64CpuFreqInit();
