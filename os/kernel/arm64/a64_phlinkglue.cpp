@@ -8,6 +8,7 @@
 // Provenance: basis: adaptation-a64 os/src/phorepoc-arm/a64/specific/a64_glue.cpp (the 32-bit hooks). derived: new
 //   code (Phorepoc).
 #include <kernel/kern_priv.h>
+#include <nk_priv.h>				// TheSubSchedulers (the profile snapshot's per-core idle time)
 
 TInt InitExtension_usbcc();					// a64_usbcc.cpp (renamed)
 #ifdef A64_USBHOST
@@ -188,7 +189,98 @@ extern "C" TInt A64SlotCommit(TUint aLen, TUint32 aHash, TUint32* aGot)
 		return KErrCorrupt;
 	return CtlWrite(KStPending, aLen, aHash) ? KErrNone : KErrCorrupt;
 	}
-extern "C" TInt A64ProfileSnapshot(TUint8*, TInt) { return 0; }
+// PROFILE SNAPSHOT (PhoneLab 'Q'): the 32-bit a64_glue.cpp's, the same text lines (pdk lib/device/phlink parses them):
+//   N <timestamp> <timestamp Hz> <cores> / I <core> <idle CPU time> / P <pid> <name> / T <tid> <pid> <CPU time> <name>
+//   C <owner pid, 0 = global> <committed bytes> <name> / M <free RAM KB> <kernel heap KB>   (hex values)
+static TInt ProfPut(TUint8* aBuf, TInt aMax, TInt aN, const char* aS)
+	{
+	while (*aS && aN < aMax) aBuf[aN++] = (TUint8)*aS++;
+	return aN;
+	}
+static TInt ProfHex(TUint8* aBuf, TInt aMax, TInt aN, TUint64 aV)
+	{
+	char t[17]; TInt k = 16;
+	t[16] = 0;
+	do { t[--k] = "0123456789abcdef"[aV & 15]; aV >>= 4; } while (aV && k);
+	aN = ProfPut(aBuf, aMax, aN, t + k);
+	return ProfPut(aBuf, aMax, aN, " ");
+	}
+static TInt ProfName(TUint8* aBuf, TInt aMax, TInt aN, DObject* aObj)
+	{
+	TBuf8<KMaxKernelName> nm;
+	aObj->Name(nm);
+	for (TInt i = 0; i < nm.Length() && aN < aMax - 1; ++i)
+		aBuf[aN++] = nm[i] == '\n' ? ' ' : nm[i];
+	return ProfPut(aBuf, aMax, aN, "\n");
+	}
+static TUint64 ProfCpuTime(NThread* aT, TUint64 aNow)		// a64_dispglue.cpp's CpuTime (a64_glue.cpp MonCpuTime)
+	{
+	TUint64 t = aT->iTotalCpuTime.i64;
+	for (TInt c = 0; c < NKern::NumberOfCpus() && c < KMaxCpus; ++c)
+		if (TheSubSchedulers[c].iCurrentThread == aT && aNow > aT->iLastStartTime.i64)
+			t += aNow - aT->iLastStartTime.i64;
+	return t;
+	}
+extern "C" TInt A64ProfileSnapshot(TUint8* aBuf, TInt aMax)
+	{
+	TInt n = 0;
+	NKern::ThreadEnterCS();
+	const TUint64 now = NKern::Timestamp();
+	n = ProfPut(aBuf, aMax, n, "N ");
+	n = ProfHex(aBuf, aMax, n, now);
+	n = ProfHex(aBuf, aMax, n, NKern::TimestampFrequency());
+	n = ProfHex(aBuf, aMax, n, (TUint)NKern::NumberOfCpus());
+	n = ProfPut(aBuf, aMax, n, "\n");
+	for (TInt c = 0; c < NKern::NumberOfCpus() && c < KMaxCpus; ++c)
+		{
+		NThread* idle = TheSubSchedulers[c].iInitialThread;
+		n = ProfPut(aBuf, aMax, n, "I ");
+		n = ProfHex(aBuf, aMax, n, (TUint)c);
+		n = ProfHex(aBuf, aMax, n, idle ? ProfCpuTime(idle, now) : 0);
+		n = ProfPut(aBuf, aMax, n, "\n");
+		}
+	DObjectCon* const* cons = Kern::Containers();
+	DObjectCon& procs = *cons[EProcess];
+	procs.Wait();
+	for (TInt i = 0; i < procs.Count(); ++i)
+		{
+		DProcess* p = (DProcess*)procs[i];
+		n = ProfPut(aBuf, aMax, n, "P ");
+		n = ProfHex(aBuf, aMax, n, p->iId);
+		n = ProfName(aBuf, aMax, n, p);
+		}
+	procs.Signal();
+	DObjectCon& thrs = *cons[EThread];
+	thrs.Wait();
+	for (TInt i = 0; i < thrs.Count(); ++i)
+		{
+		DThread* t = (DThread*)thrs[i];
+		n = ProfPut(aBuf, aMax, n, "T ");
+		n = ProfHex(aBuf, aMax, n, t->iId);
+		n = ProfHex(aBuf, aMax, n, t->iOwningProcess ? t->iOwningProcess->iId : 0);
+		n = ProfHex(aBuf, aMax, n, &t->iNThread == NKern::CurrentThread() ? (TUint64)t->iNThread.iTotalCpuTime.i64
+			: ProfCpuTime(&t->iNThread, now));
+		n = ProfName(aBuf, aMax, n, t);
+		}
+	thrs.Signal();
+	DObjectCon& chks = *cons[EChunk];
+	chks.Wait();
+	for (TInt i = 0; i < chks.Count(); ++i)
+		{
+		DChunk* c = (DChunk*)chks[i];
+		n = ProfPut(aBuf, aMax, n, "C ");
+		n = ProfHex(aBuf, aMax, n, c->iOwningProcess ? c->iOwningProcess->iId : 0);
+		n = ProfHex(aBuf, aMax, n, (TUint64)c->Size());
+		n = ProfName(aBuf, aMax, n, c);
+		}
+	chks.Signal();
+	n = ProfPut(aBuf, aMax, n, "M ");
+	n = ProfHex(aBuf, aMax, n, (TUint64)Kern::FreeRamInBytes() >> 10);
+	n = ProfHex(aBuf, aMax, n, (TUint64)K::Allocator->Size() >> 10);
+	n = ProfPut(aBuf, aMax, n, "\n");
+	NKern::ThreadLeaveCS();
+	return n;
+	}
 extern "C" void A64HotStart() {}
 extern "C" TInt A64HotStop(TUint8*, TInt) { return 0; }
 // THREAD DUMP (the 32-bit a64_glue.cpp's, for the arm64 frame): per thread its name, DThread::iMState, the object it
@@ -218,18 +310,20 @@ extern "C" void A64ThreadDump()
 			}
 		if (!f)
 			{
-			Kern::Printf("[dump] %S ms=%x%s%S", &name, ms, t->iWaitObj ? " waits on " : "", &wn);
+			Kern::Printf("[dump] %S ms=0x%x%s%S", &name, ms, t->iWaitObj ? " waits on " : "", &wn);
 			continue;
 			}
-		Kern::Printf("[dump] %S ms=%x%s%S pc=%lx lr=%lx sp=%lx", &name, ms, t->iWaitObj ? " waits on " : "", &wn,
-			f[31], f[30], f[33]);
-		Lp64RomWhere("pc", f[31]); Lp64RomWhere("lr", f[30]);
+		// the 32-bit format (PhoneLab pdk lib/device/phlink/threads.go parses it): 0x values, the head line with
+		// pc/lr/sp, the stack words as continuation lines that start with a space (" s=0x..." per word)
+		Kern::Printf("[dump] %S ms=0x%x%s%S pc=0x%lx lr=0x%lx sp=0x%lx", &name, ms, t->iWaitObj ? " waits on " : "",
+			&wn, f[31], f[30], f[33]);
 		TUint64 stk[16];
-		if (Kern::ThreadRawRead(t, (const TAny*)f[33], stk, sizeof(stk)) == KErrNone)
-			Kern::Printf("[dump]   s= %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx", stk[0], stk[1],
-				stk[2], stk[3], stk[4], stk[5], stk[6], stk[7], stk[8], stk[9], stk[10], stk[11], stk[12], stk[13], stk[14],
-				stk[15]);
-		if (Kern::ThreadRawRead(t, (const TAny*)f[33], stk, sizeof(stk)) == KErrNone)
+		const TBool sok = Kern::ThreadRawRead(t, (const TAny*)f[33], stk, sizeof(stk)) == KErrNone;
+		if (sok)
+			for (TUint k = 0; k < 16; k += 4)
+				Kern::Printf(" s=0x%lx s=0x%lx s=0x%lx s=0x%lx", stk[k], stk[k + 1], stk[k + 2], stk[k + 3]);
+		Lp64RomWhere("pc", f[31]); Lp64RomWhere("lr", f[30]);
+		if (sok)
 			for (TUint k = 0; k < sizeof(stk) / sizeof(stk[0]); ++k)
 				Lp64RomWhere("s", stk[k]);						// the callers on its user stack, named
 		}
