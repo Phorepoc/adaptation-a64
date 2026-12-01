@@ -23,7 +23,7 @@ extern "C" void A64WatchdogReboot() { A64BoardReboot(); }
 // per-block FNV-1a hash (the same function as PhoneLab's BlockHashes) identifies blocks.
 extern "C" TBool A64SdSlotIo(TUint aSector, TUint aCount, TUint32* aBuf, TBool aWrite);
 extern "C" const TUint KA64CtlSector, KA64SlotBSector, KA64SlotBEnd;
-enum { KCtlMagic = 0x4C534850, KStPending = 1, KStBad = 4 };		// 'PHSL' {magic, state, len, sum}
+enum { KCtlMagic = 0x4C534850, KStPending = 1, KStTrying = 2, KStGood = 3, KStBad = 4 };	// 'PHSL' {magic, state, len, sum} (boot.cmd)
 static TUint SlotBMax() { return (KA64SlotBEnd - KA64SlotBSector) * 512u; }
 static TUint32 CtlBuf[128];
 static TBool CtlRead(TUint32* aCtl)
@@ -232,6 +232,14 @@ extern "C" void A64ThreadDump()
 // PIL, then the CDC ACM debug link
 extern "C" void A64PhLinkStartAll()
 	{
+	// which slot this is, in the 32-bit a64_glue.cpp's words (A64SlotBootInfo): PhoneLab files the boot by this line
+	TUint32 c[4];
+	if (!CtlRead(c) || c[0] != KCtlMagic)
+		Kern::Printf("[EKERN][slot] running slot A (no slot B)");
+	else
+		Kern::Printf("[EKERN][slot] %s, slot B len=%08x", c[1] == KStTrying ? "running slot B (one-shot boot)" :
+			c[1] == KStGood ? "running slot B (good)" :
+			c[1] == KStBad ? "running slot A (back from slot B's one-shot boot)" : "running slot A", c[2]);
 	TInt r = InitExtension_usbcc();
 	Kern::Printf("[phlink64] usbcc (A64 MUSB PSL + PIL) InitExtension r=%d", r);
 	if (r == KErrNone)
