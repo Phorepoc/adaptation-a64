@@ -392,4 +392,6 @@ static inline void BoardOnKernelTables()
 static inline void BoardEnterKernel()
 	{
 	a64_crumb(0x42, 0);
+	kputs(sd_log_mark_started() ? "[sdlog] card log marked started (stage 1, len 0)\n"
+		: "[sdlog] card log start mark FAILED (a death before the first flush replays an OLD log)\n");
 	}
