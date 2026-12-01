@@ -183,6 +183,17 @@ static void BattRun(TAny*)
 	BattTimer->OneShot(NKern::TimerTicks(5000));
 	}
 static void BattTick(TAny*) { BattDfc->Add(); }
+// a fresh reading now, for the power-path sampler (power/a64_powerkey.cpp) when the cable comes or goes: the status
+// strip follows the cable at once, as a64_glue.cpp's A64BatteryRefresh
+extern "C" void A64BatteryRefresh()
+	{
+	TInt b[6];
+	if (A64PmicReadBatt(b) != KErrNone)
+		return;
+	memcpy(BattLast, b, sizeof(b));
+	A64StatusBattery(b[3], BattChargeFlowing(b), b[2]);
+	}
+extern "C" void A64PowerKeyStart();				// power/a64_powerkey.cpp: the power key + the power-path trace
 static void BattStart()
 	{
 	_LIT(KBattQ, "A64Batt");
@@ -213,6 +224,8 @@ void Arm64StartDisplay()
 	const TInt ri = A64IoMap();
 	const TInt rp = A64PmicMap();
 	Kern::Printf("[disp64] io map %d pmic map %d -> display bring-up", ri, rp);
+	if (rp == KErrNone)
+		A64PowerKeyStart();			// (as the 32-bit board starts it with its SD timer, after the PMIC map)
 	if (!&InitExtension_a64fb)
 		{
 		A64DisplayStart();		// the panel alone, no framebuffer driver
