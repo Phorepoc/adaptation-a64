@@ -45,7 +45,28 @@ TUint64 ItsT0;
 TUint32 ItsSleeps, ItsSkipped, ItsLate, Refusals;
 TUint32 Rounds, NearTimer;				// global-idle rounds; of them, the next timer under KMinIdleTicks away
 }
-extern "C" TUint32 TheIdleForeignAcks;	// adaptation-arm64 idlehelper_gicv2.cpp: interrupts ClearIdleIPI put back
+extern "C" TUint32 TheIdleForeignAcks;
+// which timer keeps the next expiry under KMinIdleTicks: its callback, counted (4 slots + the rest)
+namespace { TLinAddr NearFn[4]; TUint32 NearFnN[4], NearFnOther, NearHolding; }
+static void NoteNearTimer(TInt aIdleTime)
+	{
+	NTimerQ& q = TheTimerQ;
+	const TUint32 idx = (q.iMsCount + (TUint32)aIdleTime) & 31;
+	NTimer* t = 0;
+	if (q.iPresent & (1u << idx))
+		{
+		if (!q.iTickQ[idx].iIntQ.IsEmpty()) t = (NTimer*)q.iTickQ[idx].iIntQ.First();
+		else if (!q.iTickQ[idx].iDfcQ.IsEmpty()) t = (NTimer*)q.iTickQ[idx].iDfcQ.First();
+		}
+	if (!t) { ++NearHolding; return; }		// the holding/ordered queue's 16-tick sort, not a due timer
+	const TLinAddr f = (TLinAddr)t->iFn;
+	for (TInt i = 0; i < 4; ++i)
+		{
+		if (NearFn[i] == f) { ++NearFnN[i]; return; }
+		if (!NearFn[i]) { NearFn[i] = f; NearFnN[i] = 1; return; }
+		}
+	++NearFnOther;
+	}	// adaptation-arm64 idlehelper_gicv2.cpp: interrupts ClearIdleIPI put back
 
 class DA64IdleHandler : public DSMPIdleHandler
 	{
@@ -66,7 +87,10 @@ TBool DA64IdleHandler::GetLowPowerMode(TInt aIdleTime, TInt& aLowPowerMode)
 	aLowPowerMode = 0;
 	++Rounds;
 	if (aIdleTime < KMinIdleTicks)
+		{
 		++NearTimer;
+		NoteNearTimer(aIdleTime);
+		}
 #ifdef A64_NO_ITS
 	ItsTicks = 0;
 #else
@@ -158,6 +182,8 @@ extern "C" void A64IdleReport()
 	{
 	Kern::Printf("[EKERN][power] idle: rounds=%u near-timer=%u its sleeps=%u ticks skipped=%u late=%u ipi put back=%u"
 		" retire refused=%u", Rounds, NearTimer, ItsSleeps, ItsSkipped, ItsLate, TheIdleForeignAcks, Refusals);
+	Kern::Printf("[EKERN][power] near timers: %lx*%u %lx*%u %lx*%u %lx*%u other %u sort %u", NearFn[0], NearFnN[0],
+		NearFn[1], NearFnN[1], NearFn[2], NearFnN[2], NearFn[3], NearFnN[3], NearFnOther, NearHolding);
 	}
 extern "C" TInt A64CoreRetireRefusals() { return (TInt)Refusals; }
 extern "C" TBool A64CoreRetireReady() { return EFalse; }
