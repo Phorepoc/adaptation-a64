@@ -16,6 +16,7 @@ extern "C" void A64KeysInstall() __attribute__((weak));		// input/a64keys.cpp: t
 extern "C" void A64UartInstall() __attribute__((weak));		// bt/a64uart.cpp: the serial LDD + Comm.A64 (UART1 Bluetooth,
 															// UART3 the modem with PHE_MODEM)
 extern "C" void A64SdioInstall() __attribute__((weak));		// wlan/a64sdio.cpp: the SMHC1 SDIO host (the WiFi chip)
+extern "C" void A64SensorsInstall() __attribute__((weak));	// sensors/a64twi.cpp: the TWI1 sensor bus + the Sensors.A64 LDD
 extern "C" void A64WlanInstall() __attribute__((weak));		// wlan/a64wlan.cpp: rtw88 + the WHA PDD + the wlanldd
 
 extern "C" void A64DriversStart()
@@ -26,4 +27,5 @@ extern "C" void A64DriversStart()
 	if (&A64UartInstall) A64UartInstall(); else Kern::Printf("[drv64] serial: not in this build");
 	if (&A64SdioInstall) A64SdioInstall(); else Kern::Printf("[drv64] SDIO: not in this build");
 	if (&A64WlanInstall) A64WlanInstall(); else Kern::Printf("[drv64] WiFi: not in this build");
+	if (&A64SensorsInstall) A64SensorsInstall(); else Kern::Printf("[drv64] sensors: not in this build");
 	}
