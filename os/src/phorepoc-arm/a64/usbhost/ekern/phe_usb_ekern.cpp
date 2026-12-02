@@ -121,9 +121,24 @@ static void TickFn(TAny*)
 	{
 	gServiceDfc->Add();
 	}
+extern "C" void* callout_next_func;
+TUint32 TheUsbShortRearms, TheUsbLongRearms;	// re-arms at 1-2 ticks / longer (the idle report prints them)
+TLinAddr TheUsbShortFn[4]; TUint32 TheUsbShortFnN[4];
 static void RearmTick()
 	{
 	TInt n = callout_next_ticks();
+	if (n >= 0 && n <= 2)
+		{
+		++TheUsbShortRearms;
+		const TLinAddr fn = (TLinAddr)callout_next_func;
+		for (TInt i = 0; i < 4; ++i)
+			{
+			if (TheUsbShortFn[i] == fn) { ++TheUsbShortFnN[i]; break; }
+			if (!TheUsbShortFn[i]) { TheUsbShortFn[i] = fn; TheUsbShortFnN[i] = 1; break; }
+			}
+		}
+	else
+		++TheUsbLongRearms;
 	if (n < 0 || n > KUsbIdleTicks)
 		n = KUsbIdleTicks;
 	if (n < 1)

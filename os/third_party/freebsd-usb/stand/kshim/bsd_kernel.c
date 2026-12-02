@@ -487,6 +487,8 @@ repeat:
  * pending -- the host's service tick sleeps until then instead of
  * running every tick.
  */
+void *callout_next_func;	/* the earliest callout's function (diagnostics) */
+
 int
 callout_next_ticks(void)
 {
@@ -498,8 +500,10 @@ callout_next_ticks(void)
 		int delta = c->timeout - ticks;
 		if (delta < 0)
 			delta = 0;
-		if (best < 0 || delta < best)
+		if (best < 0 || delta < best) {
 			best = delta;
+			callout_next_func = (void *)c->c_func;
+		}
 	}
 	mtx_unlock(&mtx_callout);
 	return (best);

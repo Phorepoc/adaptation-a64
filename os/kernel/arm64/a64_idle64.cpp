@@ -185,6 +185,10 @@ extern "C" void A64IdleReport()
 	Kern::Printf("[EKERN][power] idle: rounds=%u near-timer=%u its sleeps=%u ticks skipped=%u late=%u ipi put back=%u"
 		" retire refused=%u", Rounds, NearTimer, ItsSleeps, ItsSkipped, ItsLate, TheIdleForeignAcks, Refusals);
 	Kern::Printf("[EKERN][power] near timers: due next tick %u, other %u, sort %u", NearR0, NearFnOther, NearHolding);
+	extern TUint32 TheUsbShortRearms, TheUsbLongRearms; extern TLinAddr TheUsbShortFn[4]; extern TUint32 TheUsbShortFnN[4];
+	Kern::Printf("[EKERN][power] usb tick: short %u long %u; short callouts %lx*%u %lx*%u %lx*%u %lx*%u",
+		TheUsbShortRearms, TheUsbLongRearms, TheUsbShortFn[0], TheUsbShortFnN[0], TheUsbShortFn[1], TheUsbShortFnN[1],
+		TheUsbShortFn[2], TheUsbShortFnN[2], TheUsbShortFn[3], TheUsbShortFnN[3]);
 	for (TInt i = 0; i < KNearSlots && NearFn[i]; ++i)
 		Kern::Printf("[EKERN][power]   near %lx*%u", NearFn[i], NearFnN[i]);
 	}
