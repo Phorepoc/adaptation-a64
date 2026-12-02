@@ -49,7 +49,7 @@ extern "C" TInt A64CpuGovernorStart();
 extern "C" TBool A64CoreRetireReady() { return EFalse; }
 extern "C" TInt A64CoreRetireRefusals() { return 0; }
 extern "C" void A64IdleReport() { }
-extern "C" { TPhysAddr ekseam_dsa_backing_phys = 0; }	// no NGA direct-screen-access chunk yet
+// (ekseam_dsa_backing_phys + ekseam_display_memory_handle: tools/kernel/ekern_dsa_glue.cpp, linked by board.env as on 32-bit)
 
 extern "C" TInt A64IoMap();
 extern "C" TInt A64PmicMap();
