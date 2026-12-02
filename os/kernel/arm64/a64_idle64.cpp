@@ -47,7 +47,8 @@ TUint32 Rounds, NearTimer;				// global-idle rounds; of them, the next timer und
 }
 extern "C" TUint32 TheIdleForeignAcks;
 // which timer keeps the next expiry under KMinIdleTicks: its callback, counted (4 slots + the rest)
-namespace { TLinAddr NearFn[4]; TUint32 NearFnN[4], NearFnOther, NearHolding; }
+const TInt KNearSlots = 16;
+namespace { TLinAddr NearFn[KNearSlots]; TUint32 NearFnN[KNearSlots], NearFnOther, NearHolding, NearR0; }
 static void NoteNearTimer(TInt aIdleTime)
 	{
 	NTimerQ& q = TheTimerQ;
@@ -58,9 +59,10 @@ static void NoteNearTimer(TInt aIdleTime)
 		if (!q.iTickQ[idx].iIntQ.IsEmpty()) t = (NTimer*)q.iTickQ[idx].iIntQ.First();
 		else if (!q.iTickQ[idx].iDfcQ.IsEmpty()) t = (NTimer*)q.iTickQ[idx].iDfcQ.First();
 		}
+	if (aIdleTime == 0) ++NearR0;
 	if (!t) { ++NearHolding; return; }		// the holding/ordered queue's 16-tick sort, not a due timer
 	const TLinAddr f = (TLinAddr)t->iFn;
-	for (TInt i = 0; i < 4; ++i)
+	for (TInt i = 0; i < KNearSlots; ++i)
 		{
 		if (NearFn[i] == f) { ++NearFnN[i]; return; }
 		if (!NearFn[i]) { NearFn[i] = f; NearFnN[i] = 1; return; }
@@ -182,8 +184,9 @@ extern "C" void A64IdleReport()
 	{
 	Kern::Printf("[EKERN][power] idle: rounds=%u near-timer=%u its sleeps=%u ticks skipped=%u late=%u ipi put back=%u"
 		" retire refused=%u", Rounds, NearTimer, ItsSleeps, ItsSkipped, ItsLate, TheIdleForeignAcks, Refusals);
-	Kern::Printf("[EKERN][power] near timers: %lx*%u %lx*%u %lx*%u %lx*%u other %u sort %u", NearFn[0], NearFnN[0],
-		NearFn[1], NearFnN[1], NearFn[2], NearFnN[2], NearFn[3], NearFnN[3], NearFnOther, NearHolding);
+	Kern::Printf("[EKERN][power] near timers: due next tick %u, other %u, sort %u", NearR0, NearFnOther, NearHolding);
+	for (TInt i = 0; i < KNearSlots && NearFn[i]; ++i)
+		Kern::Printf("[EKERN][power]   near %lx*%u", NearFn[i], NearFnN[i]);
 	}
 extern "C" TInt A64CoreRetireRefusals() { return (TInt)Refusals; }
 extern "C" TBool A64CoreRetireReady() { return EFalse; }
