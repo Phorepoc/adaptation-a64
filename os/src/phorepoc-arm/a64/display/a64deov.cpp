@@ -390,7 +390,7 @@ TInt DPheDeOvChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 			return KErrNone;
 		case EPheDeOvCtrlReadReg:
 			{
-			const TUint32 off = (TUint32)a1;
+			const TUint32 off = (TUint32)(TLinAddr)a1;	// (the offset travels in the pointer argument: LP64-safe)
 			const TBool ok = !(off & 3) && (off < 0x6000 || (off >= KPheDeOvRegVsu && off < KPheDeOvRegVsu + 0x1000)
 				|| (off >= 0xAA000 && off < 0xAA100));
 			if (!ok)
