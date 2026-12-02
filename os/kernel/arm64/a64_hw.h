@@ -12,6 +12,7 @@ static volatile u32* const uart = (volatile u32*)PA2VA(0x01C28000UL);
 static char gLog[128 * 1024];	/* 256 sectors: the log area of the card, as the 32-bit a64_glue.cpp's KSdLogMax */
 static volatile u32 gLogLen;
 static volatile u32 gUartDead;
+extern "C" { volatile u32 gA64UartDrop; }	/* set when the debug link starts (a64_phlinkglue.cpp) */
 /* the debug link's copy (phlink streams it): a 256 KB ring and its running length, as the 32-bit LogBuf / LogLen */
 static char gLinkRing[0x40000];
 static volatile u32 gLinkLen;	/* UART0 stopped answering: the RAM log keeps every character */
@@ -21,7 +22,15 @@ static void kputc(char c)
 	   and a read-count bound then cost several ms a character -- a debug line held the print locks with interrupts
 	   masked for seconds, the tick starved and the trial watchdog reset the board. A UART that misses the bound is
 	   left alone from then on. */
-	if (!gUartDead)
+	/* 2026-12-02: once the debug link runs (gA64UartDrop, a64_phlinkglue.cpp), never WAIT for the UART -- a character
+	   that finds the FIFO full is dropped there (the RAM rings below keep it), as the 32-bit Syborg::DebugOutput. A
+	   waiting UART (~87 us a character at 115200) held DbgSpinLock with interrupts masked ~13 ms per WSERV trace line:
+	   all four cores busy through the arm64 boot, the reschedule and spin-lock samples of the hotspots. */
+	if (!gUartDead && gA64UartDrop)
+		{
+		if (uart[0x14/4] & (1<<5)) uart[0] = (u32)c;
+		}
+	else if (!gUartDead)
 		{
 		u64 t0; __asm__ __volatile__("isb; mrs %0, cntpct_el0" : "=r"(t0));
 		for (;;)

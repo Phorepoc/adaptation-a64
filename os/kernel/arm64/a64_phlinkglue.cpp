@@ -4,7 +4,7 @@
 // a64_phlinkglue.cpp -- the arm64 kernel's side of the debug link (A64_USB=1): the hooks the 32-bit a64_glue.cpp gives
 // phlink.cpp, and its start. In this first step the link carries the log, the screen (a64_display.cpp's
 // A64DisplayCaptureSource), the R and D commands and slot B (upload, delta patch, commit, rearm: a64_sdblk.cpp's
-// A64SdSlotIo), hotspots (the PC sampler in a64_aboot.h); the profiler snapshot below. The file service is phfs_ldd.cpp (board.env).
+// A64SdSlotIo); the profiler and hotspots answer empty until they are ported. The file service is phfs_ldd.cpp (board.env).
 // Provenance: basis: adaptation-a64 os/src/phorepoc-arm/a64/specific/a64_glue.cpp (the 32-bit hooks). derived: new
 //   code (Phorepoc).
 #include <kernel/kern_priv.h>
@@ -14,7 +14,8 @@ TInt InitExtension_usbcc();					// a64_usbcc.cpp (renamed)
 #ifdef A64_USBHOST
 TInt InitExtension_usbhost();				// usbhost/ekern/phe_usb_ekern.cpp: the FreeBSD USB host stack (board.env)
 #endif
-extern "C" TInt PhLinkStart();				// phlink.cpp
+extern "C" TInt PhLinkStart();
+extern "C" volatile TUint32 gA64UartDrop;		// a64_hw.h				// phlink.cpp
 extern "C" void A64BoardReboot();			// a64_aboot.h: SD log flush + PSCI reset
 
 static volatile TBool LinkSeen;
@@ -408,6 +409,7 @@ extern "C" void A64PhLinkStartAll()
 	if (r == KErrNone)
 		{
 		r = PhLinkStart();
+		gA64UartDrop = 1;	// a64_hw.h kputc: the UART no longer waits
 		Kern::Printf("[phlink64] phlink (CDC ACM debug link) r=%d", r);
 		}
 	}
