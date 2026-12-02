@@ -481,6 +481,30 @@ repeat:
 	mtx_unlock(&mtx_callout);
 }
 
+/*
+ * Phorepoc addition (the only change to this file): ticks until the
+ * earliest pending callout is due (0 = due now), or -1 when none is
+ * pending -- the host's service tick sleeps until then instead of
+ * running every tick.
+ */
+int
+callout_next_ticks(void)
+{
+	struct callout *c;
+	int best = -1;
+
+	mtx_lock(&mtx_callout);
+	LIST_FOREACH(c, &head_callout, entry) {
+		int delta = c->timeout - ticks;
+		if (delta < 0)
+			delta = 0;
+		if (best < 0 || delta < best)
+			best = delta;
+	}
+	mtx_unlock(&mtx_callout);
+	return (best);
+}
+
 void
 callout_init_mtx(struct callout *c, struct mtx *mtx, int flags)
 {
