@@ -18,6 +18,7 @@ extern "C" void A64UartInstall() __attribute__((weak));		// bt/a64uart.cpp: the 
 extern "C" void A64SdioInstall() __attribute__((weak));		// wlan/a64sdio.cpp: the SMHC1 SDIO host (the WiFi chip)
 extern "C" void A64SensorsInstall() __attribute__((weak));	// sensors/a64twi.cpp: the TWI1 sensor bus + the Sensors.A64 LDD
 extern "C" void A64DeOvInstall() __attribute__((weak));		// display/a64deov.cpp: the DE2 video overlay plane (RPheDeOv)
+extern "C" void A64VdeInstall() __attribute__((weak));		// a64/vde/phevde_a64.cpp: the video engine (RPheVde)
 extern "C" void A64WlanInstall() __attribute__((weak));		// wlan/a64wlan.cpp: rtw88 + the WHA PDD + the wlanldd
 
 extern "C" void A64DriversStart()
@@ -30,4 +31,5 @@ extern "C" void A64DriversStart()
 	if (&A64WlanInstall) A64WlanInstall(); else Kern::Printf("[drv64] WiFi: not in this build");
 	if (&A64SensorsInstall) A64SensorsInstall(); else Kern::Printf("[drv64] sensors: not in this build");
 	if (&A64DeOvInstall) A64DeOvInstall(); else Kern::Printf("[drv64] video overlay: not in this build");
+	if (&A64VdeInstall) A64VdeInstall(); else Kern::Printf("[drv64] video engine: not in this build");
 	}
