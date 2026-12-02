@@ -10,7 +10,12 @@
 #include <kernel/kernel.h>
 #include <kernel/kern_priv.h>
 #include <kernel/arm/assp.h>
-#include "../../../phorepoc/inc/rphedeov.h"	// the video plane interface (core)
+// the video plane interface (core's os/src/phorepoc/inc): beside this tree in the 32-bit build, on the -I path in the arm64 one
+#if defined(__has_include) && !__has_include("../../../phorepoc/inc/rphedeov.h")
+#include <rphedeov.h>
+#else
+#include "../../../phorepoc/inc/rphedeov.h"
+#endif
 
 // The registers ReadReg may see, as offsets from the mixer-0 base (DE + 0x100000): the mixer proper (0..0x5FFF: global,
 // blender, VI channel at 0x2000, UI channels; the CCSC at 0xAA050 is outside -- see KPheDeOvRegCcsc) and the VI scaler.
