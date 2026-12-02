@@ -43,12 +43,10 @@ extern "C" void ekseam_puthex(unsigned v)
 	kputs(b);
 	}
 // The CPU frequency governor (power/a64_cpufreq.cpp, power plan P3, as the 32-bit board). Its core control retires idle
-// cores through the SMP idle handler (power/a64_idle.cpp, P5), not on this kernel yet: no core is retirement-ready.
+// cores through the SMP idle handler (a64_idle64.cpp, P5: tick suppression; it refuses retirement for now).
 extern "C" TInt A64CpuFreqInit();
 extern "C" TInt A64CpuGovernorStart();
-extern "C" TBool A64CoreRetireReady() { return EFalse; }
-extern "C" TInt A64CoreRetireRefusals() { return 0; }
-extern "C" void A64IdleReport() { }
+extern "C" TInt A64IdleStart();
 extern "C" { TPhysAddr ekseam_dsa_backing_phys = 0; }	// no NGA direct-screen-access chunk yet
 
 extern "C" TInt A64IoMap();
@@ -249,6 +247,7 @@ void Arm64StartDisplay()
 		const TInt rf = A64CpuFreqInit();		// the OPP driver (no change at boot: U-Boot's frequency stays)
 		const TInt rg = A64CpuGovernorStart();	// the load-monitor governor
 		Kern::Printf("[disp64] cpufreq init r %d, governor r %d", rf, rg);
+		A64IdleStart();							// the SMP idle handler (tick suppression), as the 32-bit board
 		}
 	if (!&InitExtension_a64fb)
 		{
