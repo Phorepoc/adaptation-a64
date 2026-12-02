@@ -114,8 +114,37 @@ static inline void BoardStartTick() {}
 static volatile u64 gA64LastIdle;
 static inline void A64NoteIdle(TSubScheduler& ss, u64 t) { if (ss.iCurrentThread == ss.iInitialThread) gA64LastIdle = t; }
 
+// HOTSPOTS (PhoneLab 'H'; the 32-bit a64_glue.cpp's PC sampler, 2026-12-02): each core's tick (CPU 0 here, the others in
+// BoardTickAp) adds its interrupted pc / lr and thread to a (thread, pc, lr) histogram every 2 ms while
+// a64_phlinkglue.cpp's A64HotStart .. A64HotStop runs. Cores may race on a slot: a sample can be lost, never a crash.
+extern "C" {
+const TInt KA64HotSlots = 8192;
+volatile TBool gA64HotOn;
+TUint64 gA64HotThr[KA64HotSlots], gA64HotPc[KA64HotSlots], gA64HotLr[KA64HotSlots];
+TUint32 gA64HotHits[KA64HotSlots];
+volatile TUint32 gA64HotSamples, gA64HotIdle, gA64HotLost;
+}
+static inline void A64HotNote(TSubScheduler& ss, u64 t, u64 aPc, u64 aLr)
+	{
+	if (!gA64HotOn || (t & 1))
+		return;
+	const u64 nt = (u64)ss.iCurrentThread;
+	if (!nt || ss.iCurrentThread == ss.iInitialThread)
+		{ __atomic_add_fetch(&gA64HotIdle, 1, __ATOMIC_RELAXED); return; }
+	__atomic_add_fetch(&gA64HotSamples, 1, __ATOMIC_RELAXED);
+	u64 h = ((aPc >> 2) ^ (aLr * 40503u) ^ (nt >> 4) * 2654435761u) & (KA64HotSlots - 1);
+	for (TInt k = 0; k < 16; ++k, h = (h + 1) & (KA64HotSlots - 1))
+		{
+		if (!gA64HotHits[h]) { gA64HotThr[h] = nt; gA64HotPc[h] = aPc; gA64HotLr[h] = aLr; }
+		if (gA64HotThr[h] == nt && gA64HotPc[h] == aPc && gA64HotLr[h] == aLr)
+			{ __atomic_add_fetch(&gA64HotHits[h], 1, __ATOMIC_RELAXED); return; }
+		}
+	__atomic_add_fetch(&gA64HotLost, 1, __ATOMIC_RELAXED);
+	}
+
 static inline void BoardTickEarly(TSubScheduler& ss, u64 t, const u64* aFrame)
 	{
+	A64HotNote(ss, t, aFrame[31], aFrame[30]);
 	// where each core was: a ring of its last 16 ticks at crumb page + 0x200 + 0x200 x cpu, each entry 16 bytes =
 	// tick, ELR (low 32 bits), interrupted x30 (low 32), the current thread (low 32); word 0 of the slot after the
 	// ring = the next index. Survives the reset.
@@ -264,6 +293,7 @@ static inline void BoardTickLate(u64 t)
 #define BOARD_HAS_TICK_AP 1
 static void BoardTickAp(TSubScheduler& ss)
 	{
+	{ static u64 apT[4]; const TInt hc = ss.iCpuNum & 3; A64HotNote(ss, ++apT[hc], gTickPc[hc], gTickLr[hc]); }
 	static volatile u32 owner;			// 1 + the CPU that took over; 0 = CPU 0 alive
 	static u64 lastT[4]; static u32 still[4];
 	static u64 synth;

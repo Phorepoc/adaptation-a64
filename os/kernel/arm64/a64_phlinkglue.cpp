@@ -4,7 +4,7 @@
 // a64_phlinkglue.cpp -- the arm64 kernel's side of the debug link (A64_USB=1): the hooks the 32-bit a64_glue.cpp gives
 // phlink.cpp, and its start. In this first step the link carries the log, the screen (a64_display.cpp's
 // A64DisplayCaptureSource), the R and D commands and slot B (upload, delta patch, commit, rearm: a64_sdblk.cpp's
-// A64SdSlotIo); the profiler and hotspots answer empty until they are ported. The file service is phfs_ldd.cpp (board.env).
+// A64SdSlotIo), hotspots (the PC sampler in a64_aboot.h); the profiler snapshot below. The file service is phfs_ldd.cpp (board.env).
 // Provenance: basis: adaptation-a64 os/src/phorepoc-arm/a64/specific/a64_glue.cpp (the 32-bit hooks). derived: new
 //   code (Phorepoc).
 #include <kernel/kern_priv.h>
@@ -282,8 +282,60 @@ extern "C" TInt A64ProfileSnapshot(TUint8* aBuf, TInt aMax)
 	NKern::ThreadLeaveCS();
 	return n;
 	}
-extern "C" void A64HotStart() {}
-extern "C" TInt A64HotStop(TUint8*, TInt) { return 0; }
+// HOTSPOTS (PhoneLab 'H'): the sampler in a64_aboot.h; the 32-bit a64_glue.cpp's output lines (pdk lib/device/phlink):
+//   S <samples> <idle> <lost> <ms per sample> / X <nthread> <pc> <hits> <lr> / W <nthread> <process> / <thread>
+extern "C" { extern const TInt KA64HotSlots; extern volatile TBool gA64HotOn; extern TUint64 gA64HotThr[], gA64HotPc[], gA64HotLr[];
+	extern TUint32 gA64HotHits[]; extern volatile TUint32 gA64HotSamples, gA64HotIdle, gA64HotLost; }
+extern "C" void A64HotStart()
+	{
+	gA64HotOn = EFalse;
+	__asm__ __volatile__("dsb sy" ::: "memory");
+	for (TInt s = 0; s < 8192; ++s) { gA64HotThr[s] = gA64HotPc[s] = gA64HotLr[s] = 0; gA64HotHits[s] = 0; }
+	gA64HotSamples = gA64HotIdle = gA64HotLost = 0;
+	__asm__ __volatile__("dsb sy" ::: "memory");
+	gA64HotOn = ETrue;
+	}
+extern "C" TInt A64HotStop(TUint8* aBuf, TInt aMax)
+	{
+	gA64HotOn = EFalse;
+	__asm__ __volatile__("dsb sy" ::: "memory");
+	TInt n = ProfPut(aBuf, aMax, 0, "S ");
+	n = ProfHex(aBuf, aMax, n, gA64HotSamples);
+	n = ProfHex(aBuf, aMax, n, gA64HotIdle);
+	n = ProfHex(aBuf, aMax, n, gA64HotLost);
+	n = ProfHex(aBuf, aMax, n, 2);
+	n = ProfPut(aBuf, aMax, n, "\n");
+	for (TInt s = 0; s < 8192; ++s)
+		if (gA64HotHits[s])
+			{
+			n = ProfPut(aBuf, aMax, n, "X ");
+			n = ProfHex(aBuf, aMax, n, gA64HotThr[s]);
+			n = ProfHex(aBuf, aMax, n, gA64HotPc[s]);
+			n = ProfHex(aBuf, aMax, n, gA64HotHits[s]);
+			n = ProfHex(aBuf, aMax, n, gA64HotLr[s]);
+			n = ProfPut(aBuf, aMax, n, "\n");
+			}
+	NKern::ThreadEnterCS();
+	DObjectCon& thrs = *Kern::Containers()[EThread];
+	thrs.Wait();
+	for (TInt i = 0; i < thrs.Count(); ++i)
+		{
+		DThread* t = (DThread*)thrs[i];
+		n = ProfPut(aBuf, aMax, n, "W ");
+		n = ProfHex(aBuf, aMax, n, (TUint64)&t->iNThread);
+		if (t->iOwningProcess)
+			{
+			TBuf8<KMaxKernelName> pn;
+			t->iOwningProcess->Name(pn);
+			for (TInt j = 0; j < pn.Length() && n < aMax - 1; ++j) aBuf[n++] = pn[j];
+			}
+		n = ProfPut(aBuf, aMax, n, " / ");
+		n = ProfName(aBuf, aMax, n, t);
+		}
+	thrs.Signal();
+	NKern::ThreadLeaveCS();
+	return n;
+	}
 // THREAD DUMP (the 32-bit a64_glue.cpp's, for the arm64 frame): per thread its name, DThread::iMState, the object it
 // waits on, and for a user thread blocked in an exec call its pc / lr / sp and the top of its user stack, from the
 // EL0 entry frame at the top of its supervisor stack (nkern/vectors.S SAVE_EL0: 36 words, x30 [30], ELR [31],
