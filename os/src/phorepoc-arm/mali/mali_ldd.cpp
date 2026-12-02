@@ -1408,7 +1408,7 @@ TInt DMaliChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 	TAny* args[2];
 	kumemget32(args, a2, sizeof(args));
 	if (req == EMaliReqWait)
-		return WaitFor((TRequestStatus*)a1, (TInt)args[0], (TUint32)args[1]);
+		return WaitFor((TRequestStatus*)a1, (TInt)(TLinAddr)args[0], (TUint32)(TLinAddr)args[1]);
 	TInt r = iReq[req]->SetStatus((TRequestStatus*)a1);
 	if (r != KErrNone)
 		return r;
