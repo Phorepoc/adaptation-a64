@@ -339,6 +339,12 @@ static inline void memclr8(TAny* aPtr, TInt aLen) { TUint8* p = (TUint8*)aPtr; w
 #define ReadRemote(aDes, aOffset) ReadRemote((S.iFormatting = EFalse, (aDes)), (aOffset))
 // the driver's DoCreate computes the size in 32 bits (a64sdblk.cpp: E: > 4 GiB came out modulo 4 GiB)
 #define SetTotalSizeInBytes(aSize) SetTotalSizeInBytes((Int64)GetNVMemSize() << KDiskSectorShift)
+// ...and DoCreate's zero check before it: a C: of exactly 4 or 8 GiB truncated to 0 and hit Kern::Fault("zero size nv
+// memory array"). Declaration and definition say GetNVMemSize( void ), the one call GetNVMemSize(): the call becomes
+// a 64-bit value, the function keeps its name and type.
+#define GetNVMemSize(...) PhNvSize_ ## __VA_ARGS__
+#define PhNvSize_void GetNVMemSize32(void)
+#define PhNvSize_ ((Int64)GetNVMemSize32())
 #define ReadReg SdBlkReadReg
 #define WriteReg SdBlkWriteReg
 #define Interrupt SdNvInterrupt
