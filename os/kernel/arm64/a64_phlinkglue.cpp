@@ -45,6 +45,20 @@ static TBool CtlWrite(TUint32 aState, TUint32 aLen, TUint32 aSum)
 	return A64SdSlotIo(KA64CtlSector, 1, CtlBuf, ETrue);
 	}
 
+// A DELIBERATE restart (the power menu's Restart: board/am_power.cpp, adaptation-arm64) from slot B arms slot B again,
+// so the same image comes back; from golden A it stays A. A fault's restart (Kern::Restart) does not come here and the
+// one-shot trial falls back to A, so a crashing slot B image cannot loop. The 32-bit a64_glue.cpp's RestartDeliberate
+// (2026-10-15/16), which the arm64 port did not have until 2026-12-02 (a Restart from slot B came back in golden A).
+extern "C" void Arm64BoardRestartDeliberate()
+	{
+	TUint32 c[4];
+	if (CtlRead(c) && c[0] == KCtlMagic && c[2] != 0 && (c[1] == KStTrying || c[1] == KStGood))
+		{
+		const TBool ok = CtlWrite(KStPending, c[2], c[3]);
+		Kern::Printf("[EKERN][slot] deliberate restart from slot B: slot B armed again %s", ok ? "(ok)" : "(FAILED)");
+		}
+	}
+
 // phlink 'B': arm slot B again (PENDING) for one more one-shot boot (boot.cmd); the caller reboots
 extern "C" TInt A64SlotRearm()
 	{
