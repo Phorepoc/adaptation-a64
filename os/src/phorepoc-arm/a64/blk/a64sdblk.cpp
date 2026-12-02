@@ -421,6 +421,12 @@ _LIT(KNVMemPddNameE, "Media.MEDNVMEMORY.E");
 // sector count -- the shift happens in 32 bits, so a partition of 4 GiB or more (E: = the rest of a 256 GB card) got
 // its size modulo 4 GiB. Recompute it in 64 bits where it is handed to the media layer.
 #define SetTotalSizeInBytes(aSize) SetTotalSizeInBytes((Int64)GetNVMemSize() << KDiskSectorShift)
+// ...and DoCreate's zero check before it (2026-12-02, the 8 GiB C:): a partition of exactly 4 or 8 GiB truncated to 0
+// and hit Kern::Fault("zero size nv memory array"). The declaration and definition say GetNVMemSize( void ), the one
+// call GetNVMemSize(): the call becomes a 64-bit value, the function keeps its name and type.
+#define GetNVMemSize(...) PhNvSize_ ## __VA_ARGS__
+#define PhNvSize_void GetNVMemSize32(void)
+#define PhNvSize_ ((Int64)GetNVMemSize32())
 #define ReadReg SdBlkReadReg
 #define WriteReg SdBlkWriteReg
 #define Interrupt SdNvInterrupt
