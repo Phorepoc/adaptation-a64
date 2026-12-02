@@ -43,7 +43,9 @@ TBool ItsOn;							// CPU 0 moved CVAL for this sleep
 TInt ItsN;
 TUint64 ItsT0;
 TUint32 ItsSleeps, ItsSkipped, ItsLate, Refusals;
+TUint32 Rounds, NearTimer;				// global-idle rounds; of them, the next timer under KMinIdleTicks away
 }
+extern "C" TUint32 TheIdleForeignAcks;	// adaptation-arm64 idlehelper_gicv2.cpp: interrupts ClearIdleIPI put back
 
 class DA64IdleHandler : public DSMPIdleHandler
 	{
@@ -62,6 +64,9 @@ TBool DA64IdleHandler::GetLowPowerMode(TInt aIdleTime, TInt& aLowPowerMode)
 	{
 	// the last core to go idle, interrupts off, everyone else waiting: aIdleTime = empty ticks ahead
 	aLowPowerMode = 0;
+	++Rounds;
+	if (aIdleTime < KMinIdleTicks)
+		++NearTimer;
 #ifdef A64_NO_ITS
 	ItsTicks = 0;
 #else
@@ -151,8 +156,8 @@ extern "C" TInt A64IdleStart()
 // the 30 s line (power/a64_cpufreq.cpp governor summary)
 extern "C" void A64IdleReport()
 	{
-	Kern::Printf("[EKERN][power] idle: its sleeps=%u ticks skipped=%u late=%u retire refused=%u",
-		ItsSleeps, ItsSkipped, ItsLate, Refusals);
+	Kern::Printf("[EKERN][power] idle: rounds=%u near-timer=%u its sleeps=%u ticks skipped=%u late=%u ipi put back=%u"
+		" retire refused=%u", Rounds, NearTimer, ItsSleeps, ItsSkipped, ItsLate, TheIdleForeignAcks, Refusals);
 	}
 extern "C" TInt A64CoreRetireRefusals() { return (TInt)Refusals; }
 extern "C" TBool A64CoreRetireReady() { return EFalse; }
