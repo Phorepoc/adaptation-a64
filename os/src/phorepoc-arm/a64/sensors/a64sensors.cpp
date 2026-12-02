@@ -319,7 +319,7 @@ TInt DA64SensorChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 	{
 	if (aReqNo == KMaxTInt)
 		{	// cancel
-		if (((TUint)a1 & (1u << RA64Sensor::ERequestRead)) && iReadReq->IsReady())
+		if (((TUint)(TLinAddr)a1 & (1u << RA64Sensor::ERequestRead)) && iReadReq->IsReady())
 			Kern::QueueRequestComplete(iClient, iReadReq, KErrCancel);
 		return KErrNone;
 		}
