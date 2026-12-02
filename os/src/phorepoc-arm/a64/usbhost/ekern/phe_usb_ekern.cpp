@@ -112,10 +112,24 @@ extern "C" int pause(const char*, int aTicks)
 	return 0;
 	}
 
+// the service tick: runs the stack when its earliest callout comes due (ServiceDfcFn re-arms it), not every tick --
+// a 1 ms timer forever left the idle handler no tick to suppress (power plan P5). Transfers complete through the
+// controller's interrupt (Isr) and new work arrives through phe_usb_kick, so only the callouts need the timer.
+extern "C" int callout_next_ticks(void);	// kshim bsd_kernel.c: ticks to the earliest callout, -1 = none
+const TInt KUsbIdleTicks = 100;			// at most this long without a service run (a safety net)
 static void TickFn(TAny*)
 	{
 	gServiceDfc->Add();
-	gTick->Again(1);
+	}
+static void RearmTick()
+	{
+	TInt n = callout_next_ticks();
+	if (n < 0 || n > KUsbIdleTicks)
+		n = KUsbIdleTicks;
+	if (n < 1)
+		n = 1;
+	gTick->Cancel();
+	gTick->OneShot(n);
 	}
 
 static void Isr(TAny* aIrq)
@@ -252,6 +266,8 @@ static void ServiceDfcFn(TAny*)
 	phe_usb_service();
 	for (TInt i = 0; i < gIrqCount; i++)
 		Interrupt::Enable(gIrq[i]);
+	if (gTick)
+		RearmTick();
 	}
 
 // hot-plug: a device that appears after boot (the modem, once phe_modem_power_on has run) -- the port-change interrupt
