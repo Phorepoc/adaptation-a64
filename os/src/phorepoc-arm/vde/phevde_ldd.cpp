@@ -266,11 +266,17 @@ TInt DPheVdeChannel::Commit(TPheVdeCommit& aC)
 	{
 	if ((aC.iOffset | aC.iSize) & 0xFFF || aC.iSize <= 0 || aC.iOffset < 0 || aC.iOffset + aC.iSize > KVeArenaMax)
 		return KErrArgument;
-	TUint32 phys = 0;
+	TPhysAddr phys = 0;
 	NKern::ThreadEnterCS();
 	TInt r = Kern::ChunkCommitContiguous(iArena, aC.iOffset, aC.iSize, phys);
+	if (r == KErrNone && phys + aC.iSize - 1 > 0xFFFFFFFFu)
+		{
+		// the video engine's DMA address registers are 32 bits wide: a buffer above them is unusable
+		iArena->Decommit(aC.iOffset, aC.iSize);
+		r = KErrNoMemory;
+		}
 	NKern::ThreadLeaveCS();
-	aC.iPhys = phys;
+	aC.iPhys = (TUint32)phys;
 	return r;
 	}
 
@@ -296,7 +302,7 @@ TInt DPheVdeChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 				}
 			case EPheVdeCtrlReadReg:
 				{
-				const TUint off = (TUint)a1;
+				const TUint off = (TUint)(TLinAddr)a1;
 				if (off >= (TUint)KVeWindow || (off & 3))
 					return KErrArgument;
 				TUint32 v = iDev->R(off);
@@ -305,10 +311,10 @@ TInt DPheVdeChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 				}
 			case EPheVdeCtrlWriteReg:
 				{
-				const TUint off = (TUint)a1;
+				const TUint off = (TUint)(TLinAddr)a1;
 				if (off >= (TUint)KVeWindow || (off & 3))
 					return KErrArgument;
-				iDev->W(off, (TUint32)a2);
+				iDev->W(off, (TUint32)(TLinAddr)a2);
 				return KErrNone;
 				}
 			case EPheVdeCtrlSetPll:
@@ -316,7 +322,7 @@ TInt DPheVdeChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 				if (!iDev->iBoard.iSetPll || !iDev->iFinished)
 					return KErrNotSupported;
 				TUint32 now = 0;
-				const TInt r = iDev->iBoard.iSetPll((TUint32)a1, now);
+				const TInt r = iDev->iBoard.iSetPll((TUint32)(TLinAddr)a1, now);
 				iDev->iPllVe = now;
 				TPckgC<TUint32> p(now);
 				const TInt w = Kern::ThreadDesWrite(iClient, a2, p, 0, KChunkShiftBy0, NULL);
@@ -327,7 +333,7 @@ TInt DPheVdeChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 				if (!iDev->iBoard.iPhysRead)
 					return KErrNotSupported;
 				TUint32 v = 0;
-				const TInt r = iDev->iBoard.iPhysRead((TUint32)a1, v);
+				const TInt r = iDev->iBoard.iPhysRead((TUint32)(TLinAddr)a1, v);
 				if (r != KErrNone)
 					return r;
 				TPckgC<TUint32> p(v);

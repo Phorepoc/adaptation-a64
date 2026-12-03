@@ -79,7 +79,7 @@ typedef unsigned long ulong;
 
 /* ---- kernel.h ---- */
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
-#define BITS_PER_LONG 32
+#define BITS_PER_LONG (__SIZEOF_LONG__ * 8)	/* 64 on LP64: GENMASK and the bitmaps are sized by it */
 #define BITS_PER_LONG_LONG 64
 #define BITS_PER_BYTE 8
 #define BITS_PER_TYPE(t) (sizeof(t) * BITS_PER_BYTE)

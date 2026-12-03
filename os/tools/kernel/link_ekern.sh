@@ -208,7 +208,13 @@ if [ "$BOARD" = a64 ]; then
   # P4: the power resource manager (rails + accelerator clocks) the screen-off sequence and the sensors use
   ccq -k src/phorepoc-arm/a64/power/a64_pwrres.cpp -O2 -fno-function-sections \
     -fno-data-sections "${EXTRA[@]}" ${A64DEFS:-} -o .variant-build/a64_pwrres.o
-  VAROBJS+=(.variant-build/a64_ths.o .variant-build/a64_cpufreq.o .variant-build/a64_pwrres.o)
+  # the RTC as the kernel's hardware clock (assp.cpp's Syborg::SystemTimeInSecondsFrom2000 under __A64__)
+  ccq -k src/phorepoc-arm/a64/specific/a64_rtc.cpp -O2 -fno-function-sections \
+    -fno-data-sections "${EXTRA[@]}" ${A64DEFS:-} -o .variant-build/a64_rtc.o
+  # the power key + the power-path trace (moved out of a64_glue.cpp; the arm64 kernel builds the same file)
+  ccq -k src/phorepoc-arm/a64/power/a64_powerkey.cpp -O2 -fno-function-sections \
+    -fno-data-sections "${EXTRA[@]}" ${A64DEFS:-} -o .variant-build/a64_powerkey.o
+  VAROBJS+=(.variant-build/a64_ths.o .variant-build/a64_cpufreq.o .variant-build/a64_pwrres.o .variant-build/a64_rtc.o .variant-build/a64_powerkey.o)
   # P5: idle tick suppression + core retirement on the 2010 SMP idle framework (drivers/power/smppower: idlehelper
   # + the sample DSMPIdleHandler, compiled unmodified) with our handler (power/a64_idle.cpp); SMP builds only
   if [ "${SMP:-0}" = 1 ]; then

@@ -26,6 +26,10 @@
 #include <drivers/usbc.h>
 #include <kernel/kern_priv.h>
 #include "syborg_priv.h"
+#ifdef __SYMBIAN_LP64__
+extern TLinAddr ph_a64_io;		// a64_display.cpp (A64IoMap)
+extern "C" TInt A64IoMap();
+#endif
 #include "a64_board_config.h"	// the board's names (A64_BOARD_USB_PRODUCT)
 #ifndef A64_BOARD_USB_PRODUCT
 #error "the board must define A64_BOARD_USB_PRODUCT in a64_board_config.h"
@@ -173,7 +177,12 @@ private:
 	inline volatile TUint8& R8(TUint aOff) const { return *(volatile TUint8*)(iBase + aOff); }
 	inline volatile TUint16& R16(TUint aOff) const { return *(volatile TUint16*)(iBase + aOff); }
 	inline volatile TUint32& R32(TUint aOff) const { return *(volatile TUint32*)(iBase + aOff); }
+#ifdef __SYMBIAN_LP64__
+	// the arm64 kernel: the CCU through the SoC I/O block a64_display.cpp maps (A64IoMap: 0x01C00000, CCU at +0x20000)
+	static inline volatile TUint32& Ccu(TUint aOff) { return *(volatile TUint32*)(ph_a64_io + 0x20000 + aOff); }
+#else
 	static inline volatile TUint32& Ccu(TUint aOff) { return *(volatile TUint32*)(KHwBaseCcuPio + aOff); }
+#endif
 	TInt Lock() const;
 	void Unlock(TInt aIrq) const;
 	void PhyWrite(TUint aAddr, TUint32 aData, TInt aLen);
@@ -225,7 +234,12 @@ TInt DA64Usbcc::Construct()
 		return r;
 #ifdef __SMP__
 	// the USB interrupt is routed to CPU 0 (the GIC set-up); keep the DFC thread there too
-	NKern::ThreadSetCpuAffinity(iDfcQueue->iThread, 0);
+	NKern::ThreadSetCpuAffinity((NThread*)iDfcQueue->iThread, 0);
+#endif
+#ifdef __SYMBIAN_LP64__
+	r = A64IoMap();						// (the CCU, Ccu())
+	if (r != KErrNone)
+		return r;
 #endif
 	r = DPlatChunkHw::New(iChunk, KUsbOtgPhys, 0x1000, EMapAttrSupRw | EMapAttrFullyBlocking);
 	if (r != KErrNone)

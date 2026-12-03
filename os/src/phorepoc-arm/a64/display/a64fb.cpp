@@ -119,7 +119,21 @@ static TInt A64FbHal(TAny* aPtr, TInt aFunction, TAny* a1, TAny* a2)
 			if ((TBool)(TLinAddr)a1 && !on)
 				A64DisplayFrameWake();		// (the frame log: report the first frame after the wake)
 			on = (TBool)(TLinAddr)a1;
+#ifdef __SYMBIAN_LP64__
+			// The Syborg handler would SendReceive to iMsgQ, which never gets a DFC queue (svpfb_patch.py keeps the
+			// original order for 32-bit, where binding it changed the display bring-up). On the 64-bit kernel that
+			// send dereferences the NULL queue (TDfc::DoEnque FAR 0x48 when SysAp turns the lights on, phone boot
+			// 3386), so switch here, on the caller's thread: what HandleMsg would do.
+			if (!Kern::CurrentThreadHasCapability(ECapabilityPowerMgmt, __PLATSEC_DIAGNOSTIC_STRING("Checked by Hal function EDisplayHalSetState")))
+				return KErrPermissionDenied;
+			if (on)
+				((DLcdPowerHandler*)aPtr)->DisplayOn();
+			else
+				((DLcdPowerHandler*)aPtr)->DisplayOff();
+			return KErrNone;
+#else
 			return DoHalFunction(aPtr, aFunction, a1, a2);
+#endif
 			}
 		// ONE display mode, index 0, as on a real phone (2026-10-15, DSA under NGA): Syborg lists 3 identical 32 bpp
 		// modes with 2 current, and the two halves of a DSA then name the screen surface differently -- scdv (WSERV's

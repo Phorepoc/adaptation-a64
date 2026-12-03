@@ -319,7 +319,7 @@ TInt DA64SensorChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 	{
 	if (aReqNo == KMaxTInt)
 		{	// cancel
-		if (((TUint)a1 & (1u << RA64Sensor::ERequestRead)) && iReadReq->IsReady())
+		if (((TUint)(TLinAddr)a1 & (1u << RA64Sensor::ERequestRead)) && iReadReq->IsReady())
 			Kern::QueueRequestComplete(iClient, iReadReq, KErrCancel);
 		return KErrNone;
 		}
@@ -341,7 +341,7 @@ TInt DA64SensorChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 	switch (aReqNo)
 		{
 		case RA64Sensor::EControlSetRate:
-			return iDev->iAccel.SetRate((TInt)a1);
+			return iDev->iAccel.SetRate((TInt)(TLinAddr)a1);	// (the rate travels in the pointer argument: LP64-safe)
 		case RA64Sensor::EControlGetInfo:
 			{
 			TA64SensorInfo info = { iDev->iAccel.iWhoAmI, 16384, 2, iDev->iAccel.iRateHz };

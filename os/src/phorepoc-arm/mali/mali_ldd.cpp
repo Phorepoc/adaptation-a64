@@ -1341,10 +1341,10 @@ TInt DMaliChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 		switch (aReqNo)
 			{
 			case EMaliCtrlSubmit:
-				return Submit((TInt)a1, a2);
+				return Submit((TInt)(TLinAddr)a1, a2);
 			case EMaliCtrlCompleted:
 				{
-				const TInt pipe = (TInt)a1;
+				const TInt pipe = (TInt)(TLinAddr)a1;
 				return pipe < 0 || pipe > 1 ? KErrArgument : (TInt)iDone[pipe];
 				}
 			case EMaliCtrlGetInfo:
@@ -1366,7 +1366,7 @@ TInt DMaliChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 				return h;
 				}
 			case EMaliCtrlCommit:
-				return Commit((TInt)a1, (TInt)a2);
+				return Commit((TInt)(TLinAddr)a1, (TInt)(TLinAddr)a2);
 			case EMaliCtrlHeapCreate:
 				{
 				TInt a[3];
@@ -1374,7 +1374,7 @@ TInt DMaliChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 				return r == KErrNone ? HeapCreate(a[0], a[1], a[2]) : r;
 				}
 			case EMaliCtrlHeapFree:
-				return HeapFree((TInt)a1);
+				return HeapFree((TInt)(TLinAddr)a1);
 			case EMaliCtrlImport:
 			case EMaliCtrlImportAddress:
 				{
@@ -1389,7 +1389,7 @@ TInt DMaliChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 				return Kern::ThreadDesWrite(&Kern::CurrentThread(), a1, p, 0, KChunkShiftBy0, NULL);
 				}
 			case EMaliCtrlUnimport:
-				return Unimport((TUint32)a1, ETrue);
+				return Unimport((TUint32)(TLinAddr)a1, ETrue);
 			case EMaliCtrlCacheSync:
 				{
 				TMaliCacheSync s;
@@ -1408,7 +1408,7 @@ TInt DMaliChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 	TAny* args[2];
 	kumemget32(args, a2, sizeof(args));
 	if (req == EMaliReqWait)
-		return WaitFor((TRequestStatus*)a1, (TInt)args[0], (TUint32)args[1]);
+		return WaitFor((TRequestStatus*)a1, (TInt)(TLinAddr)args[0], (TUint32)(TLinAddr)args[1]);
 	TInt r = iReq[req]->SetStatus((TRequestStatus*)a1);
 	if (r != KErrNone)
 		return r;

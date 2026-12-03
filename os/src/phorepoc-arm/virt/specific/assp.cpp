@@ -318,9 +318,24 @@ EXPORT_C TMachineStartupType Syborg::StartupReason()
 	return EStartupColdReset;
 }
 
+#ifdef __A64__
+// PHOREPOC A64: every boot is a cold start, and the kernel's default initial-time handler ignores the hardware clock on
+// a cold start; the battery-backed RTC keeps the time across boots, so it is asked regardless (KErrNotReady from the
+// hook = never set: the kernel then uses the ROM timestamp)
+extern "C" TInt Arm64BoardRtcRead(TInt& aSecondsFrom2000);		// a64_rtc.cpp
+static TInt A64InitialTime()
+{
+	TInt s;
+	return Arm64BoardRtcRead(s) == KErrNone ? s : KErrCorrupt;
+}
+#endif
+
 EXPORT_C void Syborg::Init1()
 {
 	__DEBUG_PRINT("Syborg::Init1()");
+#ifdef __A64__
+	Kern::SetInitialTimeHandler(A64InitialTime);
+#endif
 
 	// Enable the CLCD in the System registers
 	SyborgInterrupt::Init1();
@@ -415,16 +430,30 @@ EXPORT_C TInt Syborg::MsTickPeriod()
 	return KMsTickPeriod;
 }
 
+#ifdef __A64__
+// PHOREPOC A64: the kernel's hardware clock is the board's sun6i RTC (a64_glue.cpp, shared with the arm64 kernel)
+extern "C" TInt Arm64BoardRtcRead(TInt& aSecondsFrom2000);
+extern "C" TInt Arm64BoardRtcWrite(TInt aSecondsFrom2000);
+#endif
+
 EXPORT_C TInt Syborg::SystemTimeInSecondsFrom2000(TInt& aTime)
 {
+#ifdef __A64__
+	return Arm64BoardRtcRead(aTime);
+#else
 	__KTRACE_OPT(KHARDWARE,Kern::Printf("RTC READ: %d",aTime));
 	return KErrNone;
+#endif
 }
 
 EXPORT_C TInt Syborg::SetSystemTimeInSecondsFrom2000(TInt aTime)
 {
+#ifdef __A64__
+	return Arm64BoardRtcWrite(aTime);
+#else
 	__KTRACE_OPT(KHARDWARE,Kern::Printf("Set RTC: %d",aTime));					// do this here to allow the value to be loaded...
 	return KErrNone;
+#endif
 }
 
 #ifdef __SMP__

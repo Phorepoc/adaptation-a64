@@ -43,9 +43,15 @@ if [ "${USBHOST_NET:-0}" = 1 ]; then
   EXTRA_INC=( -I"$MODEM_EG25/third_party/freebsd/sys" )
 fi
 SRCS=( "$FB/stand/usb/usb_busdma_loader.c" )
-# the kernel's ABI: ARMv7-A, ARM state, soft float, 32-bit enums, no unaligned accesses, no libc headers
-ARCH=( -march=armv7-a -marm -mfloat-abi=soft -fno-short-enums -mno-unaligned-access -ffreestanding -fno-strict-aliasing
-  -O2 -fno-pic -fno-common )
+# the kernel's ABI, no libc headers. USBHOST_ARCH=arm (default): ARMv7-A, ARM state, soft float, 32-bit enums, no
+# unaligned accesses. USBHOST_ARCH=arm64: the 64-bit kernel's C flags (adaptation-arm64 recipes/kernel.sh: Cortex-A53,
+# no LSE atomics, no FP/SIMD registers in kernel code)
+case "${USBHOST_ARCH:-arm}" in
+  arm) ARCH=( -march=armv7-a -marm -mfloat-abi=soft -fno-short-enums -mno-unaligned-access ) ;;
+  arm64) ARCH=( -mcpu="${MCPU:-cortex-a53}" -mno-outline-atomics -mgeneral-regs-only -mcmodel=large -fno-stack-protector -mstrict-align ) ;;
+  *) echo "build_bsd.sh: USBHOST_ARCH '${USBHOST_ARCH}' is neither arm nor arm64" >&2; exit 1 ;;
+esac
+ARCH+=( -ffreestanding -fno-strict-aliasing -O2 -fno-pic -fno-common )
 CFLAGS=( "${ARCH[@]}" -nostdinc -isystem "$("$GCC" -print-file-name=include)" -D_STANDALONE -DHAVE_MALLOC
   -Dprintf=phe_usb_printf -Dsnprintf=phe_usb_snprintf
   -Wall -Wno-unused -Wno-pointer-sign -Wno-unused-but-set-variable

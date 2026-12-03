@@ -151,7 +151,9 @@ extern "C" struct sk_buff* shim_alloc_skb(unsigned size)
 	const unsigned total = sizeof(sk_buff) + 8 + size + 512;
 	sk_buff* s = (sk_buff*)Kern::AllocZ((TInt)total);
 	if (!s) return 0;
-	s->head = (TUint8*)(((TLinAddr)(s + 1) + 7) & ~7u);
+	// ~(TLinAddr)7, never ~7u: on LP64 the 32-bit mask zero-extends and cleared the pointer's top half (2026-12-01:
+	// the first scan's probe copy faulted at FAR 0x8033CCE8 = a kernel heap address cut to 32 bits)
+	s->head = (TUint8*)(((TLinAddr)(s + 1) + 7) & ~(TLinAddr)7);
 	s->data = s->tail = s->head; s->end = s->head + size; s->len = 0;
 	return s;
 	}
@@ -260,7 +262,7 @@ extern "C" unsigned long shim_jiffies(void)
 	if (!periodUs) periodUs = (TUint32)NKern::TickPeriod();
 	return (unsigned long)(((TUint64)NKern::TickCount() * periodUs) / 1000u);
 	}
-extern "C" TInt64 shim_ktime_ns(void)
+extern "C" int64_t shim_ktime_ns(void)	// (shim_rt.h's type: long on LP64, long long on ILP32 -- TInt64 is long long on both)
 	{
 	static TUint32 last = 0; static TUint64 high = 0; static TUint32 freq = 0;
 	if (!freq) freq = (TUint32)NKern::FastCounterFrequency();

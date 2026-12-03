@@ -77,7 +77,7 @@ typedef struct
 	    TBool   		iFree;
 	    TInt    		iHandle;
 	    TInt    		iSize;
-	    TUint32 		iAddress;
+	    TLinAddr 		iAddress;		// OURS: a kernel linear address (TUint32 truncated it on LP64: arm64 r67 faulted in PostCompositionBuffer)
 	    TUint32  		iPhysicalAddress; 
 	    TInt    		iOffset ;
 	    DChunk * 		iChunk ;

@@ -10,7 +10,12 @@
 #include <kernel/kernel.h>
 #include <kernel/kern_priv.h>
 #include <kernel/arm/assp.h>
-#include "../../../phorepoc/inc/rphedeov.h"	// the video plane interface (core)
+// the video plane interface (core's os/src/phorepoc/inc): beside this tree in the 32-bit build, on the -I path in the arm64 one
+#if defined(__has_include) && !__has_include("../../../phorepoc/inc/rphedeov.h")
+#include <rphedeov.h>
+#else
+#include "../../../phorepoc/inc/rphedeov.h"
+#endif
 
 // The registers ReadReg may see, as offsets from the mixer-0 base (DE + 0x100000): the mixer proper (0..0x5FFF: global,
 // blender, VI channel at 0x2000, UI channels; the CCSC at 0xAA050 is outside -- see KPheDeOvRegCcsc) and the VI scaler.
@@ -224,20 +229,22 @@ TInt DPheDeOvChannel::Resolve(const TUint8* aUser, TInt aPitch, TInt aRows, TInt
 		return KErrBadHandle;					// not inside a shared chunk of the caller
 	const TInt size = aPitch * (aRows - 1) + aRowBytes;
 	TLinAddr lin = 0;
-	TUint32 attr = 0, phys = 0;
+	TUint32 attr = 0;
+	TPhysAddr phys = 0;							// (64-bit on an LP64 kernel)
 	TInt r = Kern::ChunkPhysicalAddress(c, off, size, lin, attr, phys);
 	if (r != 0)									// 0 = one contiguous run; > 0 = scattered pages; < 0 = error
 		{
 		Kern::ChunkClose(c);
 		return r < 0 ? r : KErrNotSupported;
 		}
-	if (phys < KDramBase || phys + (TUint32)size < phys)
+	// the planes take 32-bit addresses: the whole buffer must end at or below 4 GB
+	if (phys < KDramBase || (TUint64)phys + (TUint64)(TUint32)size > 0x100000000ull)
 		{
 		Kern::ChunkClose(c);
 		return KErrArgument;
 		}
 	aChunk = c;
-	aPhys = phys;
+	aPhys = (TUint32)phys;
 	return KErrNone;
 	}
 
@@ -390,7 +397,7 @@ TInt DPheDeOvChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 			return KErrNone;
 		case EPheDeOvCtrlReadReg:
 			{
-			const TUint32 off = (TUint32)a1;
+			const TUint32 off = (TUint32)(TLinAddr)a1;	// (the offset travels in the pointer argument: LP64-safe)
 			const TBool ok = !(off & 3) && (off < 0x6000 || (off >= KPheDeOvRegVsu && off < KPheDeOvRegVsu + 0x1000)
 				|| (off >= 0xAA000 && off < 0xAA100));
 			if (!ok)
