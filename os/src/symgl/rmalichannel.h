@@ -55,6 +55,7 @@ struct TMaliImport
 	TInt iOffset;
 	TInt iSize;
 	TUint32 iVa;
+	TLinAddr iAddress;		// ImportAddress: the user address (iOffset is 32-bit; a 64-bit process's addresses are not)
 	};
 
 // CacheSync ops on an imported range (no-ops for an uncached import)
@@ -105,6 +106,7 @@ public:
 		imp.iOffset = aOffset;
 		imp.iSize = aSize;
 		imp.iVa = 0;
+		imp.iAddress = 0;
 		TPckg<TMaliImport> p(imp);
 		TInt r = DoControl(EMaliCtrlImport, &p);
 		aVa = imp.iVa;
@@ -117,7 +119,8 @@ public:
 		{
 		TMaliImport imp;
 		imp.iChunkHandle = 0;
-		imp.iOffset = (TInt)aAddress;
+		imp.iOffset = 0;
+		imp.iAddress = (TLinAddr)aAddress;
 		imp.iSize = aSize;
 		imp.iVa = 0;
 		TPckg<TMaliImport> p(imp);
