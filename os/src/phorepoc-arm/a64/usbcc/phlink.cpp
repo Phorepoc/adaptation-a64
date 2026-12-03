@@ -97,15 +97,38 @@ static TPhLz4Table LiveTable;
 static TBool LiveRefOk;						// LiveRef is a complete picture of what the PC holds
 static TInt LiveWhich = -1, LiveW, LiveH;	// ... of this source
 
+// The replies PhoneLab parses (PATCH OK off=..., Y blocks=..., S id=...) are built a piece at a time but leave as
+// ONE line through Kern::Printf, i.e. under the kernel's debug-output lock: written a character at a time into the
+// board log, another CPU's print landed between the characters (an SMP kernel: "PATCH OK [ohfefl=t0s6y5]0..."),
+// the host missed the verdict and the push failed. Only the phlink DFC thread writes these lines.
+// The 32-bit kernel runs on one core and its Kern::Printf reaches the board log only in an A64_RDEBUG_LOG build
+// (a64_glue.cpp), so it keeps writing the board log directly.
+#ifdef __aarch64__
+static char PTrLine[160];
+static TInt PTrLen;
+static void PTrChar(char aC)
+	{
+	if (aC != '\n' && PTrLen < (TInt)sizeof(PTrLine) - 1)
+		PTrLine[PTrLen++] = aC;
+	if (aC == '\n' || PTrLen == (TInt)sizeof(PTrLine) - 1)
+		{
+		PTrLine[PTrLen] = 0;
+		Kern::Printf("%s", PTrLine);
+		PTrLen = 0;
+		}
+	}
+#else
+static void PTrChar(char aC) { ekseam_board_log((unsigned char)aC); }
+#endif
 static void PTr(const char* aText)
 	{
 	while (*aText)
-		ekseam_board_log((unsigned char)*aText++);
+		PTrChar(*aText++);
 	}
 static void PTrHex(TUint32 aValue)
 	{
 	for (TInt i = 7; i >= 0; --i)
-		ekseam_board_log("0123456789abcdef"[(aValue >> (i * 4)) & 0xF]);
+		PTrChar("0123456789abcdef"[(aValue >> (i * 4)) & 0xF]);
 	}
 
 class DPhClient : public DBase {};

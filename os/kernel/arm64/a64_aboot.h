@@ -361,7 +361,9 @@ static void BoardSafeReset()
 // the debug link (phlink, A64_USB): its view of the log, its own lines, and its R command (a flushed SD log, then the
 // PSCI reset to the loader)
 extern "C" const char* ekseam_board_log_buf(unsigned* aLen) { *aLen = gLinkLen; return gLinkRing; }
-extern "C" void ekseam_board_log(unsigned c) { kputc((char)c); }
+// one character of the 32-bit drivers' board log ([EKERN] lines, ekseam_puts), under kputs' print lock: as a bare
+// kputc it landed inside another CPU's locked line (phlink's "PATCH OK off=..." came out interleaved, 2026-12-03)
+extern "C" void ekseam_board_log(unsigned c) { const char s[2] = { (char)c, 0 }; kputs(s); }
 extern "C" void A64BoardReboot()
 	{
 	kputs("[wdog64] reboot requested over the debug link\n");
