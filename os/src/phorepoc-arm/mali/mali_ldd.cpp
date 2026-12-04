@@ -1130,7 +1130,8 @@ void DMaliChannel::FreeImportPages(TInt aFirst, TInt aPages)
 TInt DMaliChannel::Import(TMaliImport& aImp, TBool aByAddress)
 	{
 	// aByAddress: iOffset is a user address (page aligned) in the client's process, not an offset in a chunk
-	if ((!aByAddress && aImp.iOffset < 0) || aImp.iSize <= 0 || (aImp.iOffset & 0xFFF) || (aImp.iSize & 0xFFF))
+	if ((!aByAddress && aImp.iOffset < 0) || aImp.iSize <= 0 || (aImp.iOffset & 0xFFF) || (aImp.iAddress & 0xFFF)
+		|| (aImp.iSize & 0xFFF))
 		return KErrArgument;
 	TInt slot = -1;
 	for (TInt i = 0; i < KMaliMaxImports && slot < 0; ++i)
@@ -1141,7 +1142,7 @@ TInt DMaliChannel::Import(TMaliImport& aImp, TBool aByAddress)
 	const TInt pages = aImp.iSize >> 12;
 	NKern::ThreadEnterCS();
 	TInt chunkOffset = aImp.iOffset;
-	DChunk* chunk = aByAddress ? Kern::OpenSharedChunk(&Kern::CurrentThread(), (const TAny*)aImp.iOffset, ETrue, chunkOffset)
+	DChunk* chunk = aByAddress ? Kern::OpenSharedChunk(&Kern::CurrentThread(), (const TAny*)aImp.iAddress, ETrue, chunkOffset)
 		: Kern::OpenSharedChunk(&Kern::CurrentThread(), aImp.iChunkHandle, ETrue);
 	TInt r = chunk ? KErrNone : KErrBadHandle;
 	TPhysAddr* list = r == KErrNone ? (TPhysAddr*)Kern::Alloc(pages * sizeof(TPhysAddr)) : NULL;
@@ -1161,7 +1162,7 @@ TInt DMaliChannel::Import(TMaliImport& aImp, TBool aByAddress)
 		r = Kern::CreatePhysicalPinObject(pin);
 	if (r == KErrNone)
 		{
-		const TLinAddr user = aByAddress ? (TLinAddr)aImp.iOffset : (TLinAddr)Kern::ChunkUserBase(chunk, &Kern::CurrentThread()) + chunkOffset;
+		const TLinAddr user = aByAddress ? aImp.iAddress : (TLinAddr)Kern::ChunkUserBase(chunk, &Kern::CurrentThread()) + chunkOffset;
 		TPhysAddr phys;
 		TUint32 pinAttr = 0;
 		TUint colour = 0;
