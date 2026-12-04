@@ -1023,7 +1023,20 @@ public:
 		return TheWha != 0;
 		}
 	virtual Wha& Extract() { return *TheWha; }
-	// GetCapabilities: the default (no cached memory, the LDD's 32-byte allocation unit)
+	// GetCapabilities: cached frame memory. The default (none) makes the LDD map its shared frame chunks fully
+	// blocking, which arm64 maps as Device memory: the WLAN engine's unaligned 16-bit reads of received frames
+	// (core_tools_c::get_u16 on an RSN IE) then take an alignment fault (ESR DFSC 0x21) in wlmserver. Cached is
+	// safe here: no DMA touches these buffers (frames are memcpy'd in and out by the CPU, the SDIO host is polled
+	// PIO), so the LDD's lack of cache maintenance does not matter. The A53/A7 cache line is 64 bytes.
+	virtual void GetCapabilities(SCapabilities*& aCapabilities)
+		{
+		aCapabilities = new SCapabilities;
+		if (aCapabilities)
+			{
+			aCapabilities->iCapabilities = SCapabilities::KCachedMemory;
+			aCapabilities->iCacheLineLength = 64;
+			}
+		}
 	};
 
 _LIT(KA64WlanPddName, "wlan.phys");		// wlmdriverif.cpp: PDD_NAME, the name the engine frees by
