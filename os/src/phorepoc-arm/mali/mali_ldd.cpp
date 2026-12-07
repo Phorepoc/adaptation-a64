@@ -1407,7 +1407,15 @@ TInt DMaliChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 	if (req < 0 || req >= EMaliReqCount)
 		return KErrNotSupported;
 	TAny* args[2];
-	kumemget32(args, a2, sizeof(args));
+	if (Kern::CurrentProcess().iAttributes & DProcess::ESop64)
+		{
+		TUint32 a32[2];	// PHOREPOC SoP64: a 32-bit client's {arg1, arg2} holds two 4-byte values
+		kumemget32(a32, a2, sizeof(a32));
+		args[0] = (TAny*)(TLinAddr)a32[0];
+		args[1] = (TAny*)(TLinAddr)a32[1];
+		}
+	else
+		kumemget32(args, a2, sizeof(args));
 	if (req == EMaliReqWait)
 		return WaitFor((TRequestStatus*)a1, (TInt)(TLinAddr)args[0], (TUint32)(TLinAddr)args[1]);
 	TInt r = iReq[req]->SetStatus((TRequestStatus*)a1);
