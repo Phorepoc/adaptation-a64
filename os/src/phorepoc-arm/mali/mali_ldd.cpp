@@ -1380,6 +1380,25 @@ TInt DMaliChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 			case EMaliCtrlImportAddress:
 				{
 				TMaliImport imp;
+				if (Kern::CurrentProcess().iAttributes & DProcess::ESop64)
+					{
+					// PHOREPOC SoP64: a 32-bit client's TMaliImport is 20 bytes (4-byte iAddress, a 32-bit address = the
+					// kernel's 4 GB + x); the LP64 TPckg would leave iAddress's top half undefined and not fit on the way back
+					TUint32 w[5];
+					TPtr8 p32((TUint8*)w, sizeof(w));
+					TInt r = Kern::ThreadDesRead(&Kern::CurrentThread(), a1, p32, 0, KChunkShiftBy0);
+					if (r != KErrNone)
+						return r;
+					if (p32.Length() != (TInt)sizeof(w))
+						return KErrArgument;
+					imp.iChunkHandle = (TInt)w[0];	imp.iOffset = (TInt)w[1];	imp.iSize = (TInt)w[2];
+					imp.iVa = w[3];					imp.iAddress = Sop64Alias(w[4]);
+					r = Import(imp, aReqNo == EMaliCtrlImportAddress);
+					if (r != KErrNone)
+						return r;
+					w[1] = (TUint32)imp.iOffset;	w[2] = (TUint32)imp.iSize;	w[3] = imp.iVa;
+					return Kern::ThreadDesWrite(&Kern::CurrentThread(), a1, p32, 0, KChunkShiftBy0, NULL);
+					}
 				TPckg<TMaliImport> p(imp);
 				TInt r = Kern::ThreadDesRead(&Kern::CurrentThread(), a1, p, 0, KChunkShiftBy0);
 				if (r != KErrNone)
