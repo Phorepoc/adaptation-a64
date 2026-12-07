@@ -1411,8 +1411,8 @@ TInt DMaliChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 		{
 		TUint32 a32[2];	// PHOREPOC SoP64: a 32-bit client's {arg1, arg2} holds two 4-byte values
 		kumemget32(a32, a2, sizeof(a32));
-		args[0] = (TAny*)(TLinAddr)a32[0];
-		args[1] = (TAny*)(TLinAddr)a32[1];
+		args[0] = (TAny*)Sop64Alias(a32[0]);
+		args[1] = (TAny*)Sop64Alias(a32[1]);
 		}
 	else
 		kumemget32(args, a2, sizeof(args));
