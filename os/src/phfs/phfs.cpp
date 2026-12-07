@@ -194,6 +194,17 @@ void CPhFs::Finish(TInt aStatus)
 // "d|f <size> <mtime unix s> <name>\n" per entry
 TInt CPhFs::List(const TUint8* aP, TInt aLen)
 	{
+	// the request: the path, optionally NUL + the decimal index of the first entry (a folder longer than one reply is
+	// listed in pages: a reply that stops early ends with the line "+ <next index>")
+	TInt start = 0;
+	for (TInt k = 0; k < aLen; ++k)
+		if (aP[k] == 0)
+			{
+			for (TInt j = k + 1; j < aLen && aP[j] >= '0' && aP[j] <= '9'; ++j)
+				start = start * 10 + (aP[j] - '0');
+			aLen = k;
+			break;
+			}
 	TFileName path;
 	ToSymbianPath(path, aP, aLen);
 	if (path.Length() == 0)
@@ -225,7 +236,8 @@ TInt CPhFs::List(const TUint8* aP, TInt aLen)
 	if (r != KErrNone)
 		return r;
 	const TTime epoch(TDateTime(1970, EJanuary, 0, 0, 0, 0, 0));
-	for (TInt i = 0; i < dir->Count() && iRep.MaxLength() - iRep.Length() > 300; ++i)
+	TInt i = start;
+	for (; i < dir->Count() && iRep.MaxLength() - iRep.Length() > 300; ++i)
 		{
 		const TEntry& e = (*dir)[i];
 		iRep.Append(e.IsDir() ? 'd' : 'f');
@@ -237,6 +249,12 @@ TInt CPhFs::List(const TUint8* aP, TInt aLen)
 		AppendNumber(iRep, secs.Int());
 		iRep.Append(' ');
 		AppendUtf8(iRep, e.iName);
+		iRep.Append('\n');
+		}
+	if (i < dir->Count())
+		{	// the reply is full: the host asks again from here
+		iRep.Append(_L8("+ "));
+		AppendNumber(iRep, i);
 		iRep.Append('\n');
 		}
 	delete dir;
