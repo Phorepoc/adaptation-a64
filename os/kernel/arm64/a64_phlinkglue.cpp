@@ -383,6 +383,17 @@ extern "C" void A64ThreadDump()
 			}
 		// the 32-bit format (PhoneLab pdk lib/device/phlink/threads.go parses it): 0x values, the head line with
 		// pc/lr/sp, the stack words as continuation lines that start with a space (" s=0x..." per word)
+		if (f[32] & 0x10)
+			{	// an AArch32 (32-bit app) frame: lr = x14, sp = x13; its memory is the process's at 4 GB + address
+			const TUint32 sp32 = (TUint32)f[13];
+			Kern::Printf("[dump] %S ms=0x%x%s%S pc=0x%lx lr=0x%lx sp=0x%lx aarch32", &name, ms,
+				t->iWaitObj ? " waits on " : "", &wn, f[31] & 0xffffffffu, f[14] & 0xffffffffu, (TUint64)sp32);
+			TUint32 s32[32];
+			if (Kern::ThreadRawRead(t, (const TAny*)((TUint64)sp32 + 0x100000000ull), s32, sizeof(s32)) == KErrNone)
+				for (TUint k = 0; k < 32; k += 4)
+					Kern::Printf(" s=0x%x s=0x%x s=0x%x s=0x%x", s32[k], s32[k + 1], s32[k + 2], s32[k + 3]);
+			continue;
+			}
 		Kern::Printf("[dump] %S ms=0x%x%s%S pc=0x%lx lr=0x%lx sp=0x%lx", &name, ms, t->iWaitObj ? " waits on " : "",
 			&wn, f[31], f[30], f[33]);
 		TUint64 stk[16];
