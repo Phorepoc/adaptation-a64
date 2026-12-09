@@ -411,7 +411,18 @@ static void BoardPlatform(u64 dtb_pa, u64& ramBase, u64& ramTop)
 	{
 	// no DTB from the loader: the board's DRAM, the A64's GIC-400
 	(void)dtb_pa;
-	a64_crumb(0x40, 0);
+	{	// the previous boot's last crumb, before this boot's first one replaces it: a boot that dies before its first SD
+		// log flush (slot A then replays "stage 1, len 0") leaves only this behind (slot A's 32-bit kernel keeps its
+		// crumbs elsewhere and never touches this page; a power cycle clears it)
+		volatile u32* c = (volatile u32*)(A64_CRUMB_VA);
+		__asm__ __volatile__("dsb sy; dc civac, %0; dsb sy" : : "r"(c) : "memory");
+		const u32 magic = c[0], stage = c[1], val = c[2];
+		a64_crumb(0x40, 0);
+		if (magic == 0x53343650)
+			{ Trace("previous boot's last crumb", stage); Trace("  its value", val); }
+		else
+			kputs("  [aboot] no crumb from a previous boot (cold start)\n");
+		}
 	ramBase = A64_RAM_BASE; ramTop = A64_RAM_TOP;
 #ifdef PHE_BOOTCFG_OFF
 	{	// boot.cmd's RAM word (the user's boot config on the card), written at __bootcfg with the caches off
