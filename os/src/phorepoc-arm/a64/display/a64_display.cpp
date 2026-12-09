@@ -895,6 +895,8 @@ static TLinAddr ScanoutLin(TPhysAddr aPhys, TInt aBytes)
 	return lin;
 	}
 
+static TInt CapturePitch;	// the capture's pixels per row (A64DisplayCapturePitch)
+extern "C" TInt A64DisplayCapturePitch() { return CapturePitch; }
 extern "C" TInt A64DisplayCaptureSource(TInt aWhich, TLinAddr* aLin, TInt* aW, TInt* aH)
 	{
 	if (!Fb)
@@ -905,14 +907,34 @@ extern "C" TInt A64DisplayCaptureSource(TInt aWhich, TLinAddr* aLin, TInt* aW, T
 		// what UI channel 1 scans NOW (the live register: a posted buffer the DE has not latched yet is shown by the
 		// next frame); before the display is up, the recorded source
 		TPhysAddr phys = SrcPhys;
+		TInt w = SrcW, h = SrcH, pitch = (SrcW * 4 + 63) & ~63;
 		if (DisplayReady && Mixer())
 			{
 			const TUint32 reg = Mixer()[(0x3000 + 0x10) / 4];
 			if (reg >= 0x40000000u)
 				phys = reg;
+			// and its live shape (UI layer SIZE = (h-1) << 16 | (w-1), PITCH in bytes): a posted buffer may have
+			// another shape than the recorded source (decoded with the old one, a capture came out sheared)
+			const TUint32 sz = Mixer()[(0x3000 + 0x04) / 4], pr = Mixer()[(0x3000 + 0x0C) / 4];
+			const TInt lw = (TInt)(sz & 0x1fff) + 1, lh = (TInt)((sz >> 16) & 0x1fff) + 1;
+			if (lw >= 16 && lh >= 16 && (TInt)pr >= lw * 4 && lw * lh <= SrcW * SrcH * 2)
+				{
+				if (lw != w || lh != h || (TInt)pr != pitch)
+					{
+					ekseam_puts("[EKERN][disp] capture: live layer shape "); ekseam_puthex(sz);
+					ekseam_puts("[EKERN][disp]   pitch "); ekseam_puthex(pr);
+					}
+				w = lw, h = lh, pitch = (TInt)pr;
+				}
 			}
-		lin = ScanoutLin(phys, (((SrcW * 4 + 63) & ~63) * SrcH));
-		if (!lin)
+		lin = ScanoutLin(phys, pitch * h);
+		if (lin)
+			{
+			CapturePitch = pitch / 4;
+			*aLin = lin; *aW = w; *aH = h;
+			return KErrNone;
+			}
+		else
 			{
 			ekseam_puts("[EKERN][disp] capture: scan-out buffer "); ekseam_puthex(phys);
 			ekseam_puts("[EKERN][disp]   has no mapping (busy / failed): the panel layer instead\n");
@@ -920,6 +942,7 @@ extern "C" TInt A64DisplayCaptureSource(TInt aWhich, TLinAddr* aLin, TInt* aW, T
 		}
 	const TBool os = lin != 0;
 	*aLin = os ? lin : (TLinAddr)Fb;
+	CapturePitch = os ? ((SrcW * 4 + 63) & ~63) / 4 : KPanelW;
 	*aW = os ? SrcW : KPanelW;
 	*aH = os ? SrcH : KPanelH;
 	return KErrNone;

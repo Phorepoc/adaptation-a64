@@ -46,6 +46,7 @@ extern "C" TInt A64SlotCommit(TUint aLen, TUint32 aHash, TUint32* aGot);
 extern "C" void A64WatchdogReboot();
 extern "C" TInt A64SlotRearm();
 extern "C" TInt A64DisplayCaptureSource(TInt aWhich, TLinAddr* aLin, TInt* aW, TInt* aH);
+extern "C" TInt A64DisplayCapturePitch();	// a64_display.cpp: the last capture source's pixels per row
 extern "C" void A64BarsProgress(const char* aLabel, TUint64 aDone, TUint64 aTotal);	// a64_bars.cpp: the top bar
 extern "C" void A64BarsProgressEnd();
 extern "C" void A64BarsNotify(TInt aLevel, const char* aText);
@@ -215,7 +216,8 @@ private:
 	TInt iShotNextStage, iShotNextRow;	// applied when the frame in flight is sent (a failed one is rebuilt)
 	const TUint32* iShotPix;
 	const TUint32* iShotPanel;			// which 2: the panel layer composited over iShotPix (the OS picture)
-	TInt ShotPitch() const { return (iShotW == 360 && iShotH == 640) ? 368 : iShotW; }	// pixels per row of the OS picture (the screen buffer pitch is 64-byte aligned: 1472 B, svpfb_patch.py)
+	TInt iShotPitch;	// pixels per row of the picture (the display reports it: the OS layer is 64-byte aligned, 368 px in portrait)
+	TInt ShotPitch() const { return iShotPitch; }	// pixels per row of the OS picture (the screen buffer pitch is 64-byte aligned: 1472 B, svpfb_patch.py)
 	TUint32 iShotRowBuf[360];
 	// live view ('L'): iShotStage / iShotRow (= the next TILE) are shared with the shot machinery
 	TBool iLive, iLiveKey;
@@ -804,6 +806,9 @@ TBool DPhLink::ShotSource(TUint32 aWhich)
 		lin = (TLinAddr)ShotSnap;
 		}
 	iShotPix = (const TUint32*)lin;
+	iShotPitch = aWhich == 2 ? ((w == 360 && h == 720) ? 368 : w) : A64DisplayCapturePitch();
+	if (iShotPitch < w)
+		iShotPitch = w;
 	iShotW = w;
 	iShotH = h;
 	return ETrue;
