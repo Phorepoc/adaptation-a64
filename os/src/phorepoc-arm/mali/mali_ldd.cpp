@@ -28,6 +28,15 @@
 #include "../../symgl/rmalichannel.h"   // the channel API, next to its user-side half (src/symgl/symmali.cpp)
 #include "mali_board.h"
 
+// PHOREPOC SoP64: a 32-bit client of the 64-bit kernel (DProcess::ESop64, Sop64Alias: the LP64 kern_priv.h only).
+// The 32-bit kernel has no such clients: the paths compile out.
+#if defined(__aarch64__)
+static inline TBool PheSop64Client() { return (Kern::CurrentProcess().iAttributes & DProcess::ESop64) != 0; }
+#else
+static inline TBool PheSop64Client() { return EFalse; }
+static inline TLinAddr Sop64Alias(TUint32 aAddr) { return aAddr; }
+#endif
+
 extern "C" void ekseam_puts(const char* s);
 extern "C" void ekseam_puthex(unsigned v);
 
@@ -1380,7 +1389,7 @@ TInt DMaliChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 			case EMaliCtrlImportAddress:
 				{
 				TMaliImport imp;
-				if (Kern::CurrentProcess().iAttributes & DProcess::ESop64)
+				if (PheSop64Client())
 					{
 					// PHOREPOC SoP64: a 32-bit client's TMaliImport is 20 bytes (4-byte iAddress, a 32-bit address = the
 					// kernel's 4 GB + x); the LP64 TPckg would leave iAddress's top half undefined and not fit on the way back
@@ -1426,7 +1435,7 @@ TInt DMaliChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 	if (req < 0 || req >= EMaliReqCount)
 		return KErrNotSupported;
 	TAny* args[2];
-	if (Kern::CurrentProcess().iAttributes & DProcess::ESop64)
+	if (PheSop64Client())
 		{
 		TUint32 a32[2];	// PHOREPOC SoP64: a 32-bit client's {arg1, arg2} holds two 4-byte values
 		kumemget32(a32, a2, sizeof(a32));
