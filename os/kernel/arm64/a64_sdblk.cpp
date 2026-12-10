@@ -224,6 +224,39 @@ public:
 	static TInt Clear(TInt) { return KErrNone; }
 	};
 
+#ifdef A64SDBLK_E
+// the card's size in sectors from its CSD (CMD7 deselect, CMD3 RCA, CMD9 CSD, CMD7 select: the 32-bit a64_glue.cpp
+// A64SdCardSectors); 0 = could not tell. SDHC/SDXC (CSD v2) only, as every card the phone takes.
+static TBool SdCommand(TUint32 aCmd, TUint32 aArg)
+	{
+	Sd(KSdRint) = 0xFFFFFFFFu;
+	Sd(KSdArg) = aArg;
+	Sd(KSdCmd) = (1u << 31) | (1u << 13) | aCmd;			// START | WAIT_PRE_OVER
+	const TUint32 r = SdWaitRint(1u << 2);					// command done
+	Sd(KSdRint) = 0xFFFFFFFFu;
+	return (r & (1u << 2)) && !(r & KSdRintErrors);
+	}
+static TUint SdCardSectors()
+	{
+	const TUint32 KResp = 1u << 6, KLong = 1u << 7, KCrc = 1u << 8;
+	NKern::FMWait(&SdMutex);
+	TUint32 csd[4] = { 0, 0, 0, 0 }, rca = 0;
+	TBool ok = SdWaitClear(KSdStatus, KSdStatusCardBusy) && SdCommand(7, 0);
+	if (ok) ok = SdCommand(KResp | KCrc | 3, 0);
+	if (ok)
+		{
+		rca = Sd(0x20) & 0xFFFF0000u;
+		ok = rca != 0 && SdCommand(KResp | KLong | KCrc | 9, rca);
+		if (ok) for (TInt i = 0; i < 4; ++i) csd[i] = Sd(0x20 + 4 * i);
+		}
+	const TBool sel = rca && SdCommand(KResp | KCrc | 7, rca) && SdWaitClear(KSdStatus, KSdStatusCardBusy);
+	NKern::FMSignal(&SdMutex);
+	Kern::Printf(SDBLK_NAME "csd rca %x selected %d csd %08x %08x %08x %08x", rca, sel, csd[3], csd[2], csd[1], csd[0]);
+	if (!(ok && sel && (csd[3] >> 30) == 1)) return 0;
+	return ((((csd[2] & 0x3F) << 16) | (csd[1] >> 16)) + 1) * 1024;
+	}
+#endif
+
 static void SdBlkInit()
 	{
 	if (S.iInit) return;
@@ -252,6 +285,24 @@ static void SdBlkInit()
 		{ Kern::Printf(SDBLK_NAME "no FAT partition P%d (type %x, signature %x)", KMbrPart + 1, e[4], m[510] | (m[511] << 8)); return; }
 	S.iStart = e[8] | (e[9] << 8) | (e[10] << 16) | ((TUint)e[11] << 24);
 	S.iSectors = e[12] | (e[13] << 8) | (e[14] << 16) | ((TUint)e[15] << 24);
+	// E: must end at the end of the card. Size 0 = a new card ("to the end of the card": sd_layout.py): measure the
+	// card and write E:'s size into the MBR, as the 32-bit a64sdblk.cpp does (2026-12-10: a new 64-bit card left E:
+	// at 0 sectors and the media driver faulted on the zero size -> reset -> boot loop). Never a zero-size E:.
+	if (S.iSectors == 0 && S.iStart >= KC64Start + KC64Sectors)
+		{
+		const TUint card = SdCardSectors();
+		if (card > S.iStart + 2048)
+			{
+			S.iSectors = card - S.iStart;
+			TUint8* w = (TUint8*)mbr + 446 + 16 * KMbrPart;
+			for (TInt i = 0; i < 4; ++i) w[12 + i] = (TUint8)(S.iSectors >> (8 * i));
+			const TBool ok = SdWrite(0, 1, mbr, 0, 1);
+			Kern::Printf(SDBLK_NAME "P%d set to the end of the card: %x sectors, MBR write %s", KMbrPart + 1, S.iSectors, ok ? "ok" : "FAILED");
+			if (!ok) S.iSectors = 0;
+			}
+		}
+	if (S.iSectors == 0)
+		{ Kern::Printf(SDBLK_NAME "P%d has no size (card not measured): no E:", KMbrPart + 1); S.iStart = 0; return; }
 	// writable only when E: lies past C: (the 32-bit image's first boot writes E:'s real size into the MBR)
 	if (S.iStart >= KC64Start + KC64Sectors && S.iSectors) { WriteLo = S.iStart; WriteHi = S.iStart + S.iSectors; }
 	Kern::Printf(SDBLK_NAME "P%d: type %x start %x sectors %x (%s)", KMbrPart + 1, e[4], S.iStart, S.iSectors,
@@ -345,6 +396,10 @@ static inline void memclr8(TAny* aPtr, TInt aLen) { TUint8* p = (TUint8*)aPtr; w
 #define GetNVMemSize(...) PhNvSize_ ## __VA_ARGS__
 #define PhNvSize_void GetNVMemSize32(void)
 #define PhNvSize_ ((Int64)GetNVMemSize32())
+#ifdef A64SDBLK_E
+// E: only: a P4 that could not be sized is logged, not Kern::Fault()ed -- a missing E: must not reset the phone
+#define Fault(aMsg, aCode) Printf("[sdblk64 E:] %s (no E:)", aMsg)
+#endif
 #define ReadReg SdBlkReadReg
 #define WriteReg SdBlkWriteReg
 #define Interrupt SdNvInterrupt
