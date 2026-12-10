@@ -100,6 +100,18 @@ mw.l 0x7F100004 3
 if cmp.l 0x7F000000 0x7F100000 2; then
 	echo "Phorepoc: booting the installed image (slot B)"
 	setenv phslot b
+	# A NEW CARD (the image's 'FRSH' word after the control sector's four): the card image stops before the 32-bit C:
+	# (P3, sector 0x1420000: sd_layout.py) to stay under balenaEtcher's 5 GiB decompress-first limit, so whatever an
+	# older install left there is cleared once here -- its first 64 sectors (boot sector, FSInfo, backup) -- and
+	# ESTART formats a fresh C: (FS_FORMAT_CORRUPT). The word is cleared, so later boots keep the user's C:.
+	setexpr.l phfr *0x7F000010
+	if test "${phfr}" = 48535246; then
+		echo "Phorepoc: new card -- clearing the old C:"
+		mw.l 0x7F200000 0 0x2000
+		mmc write 0x7F200000 0x1420000 0x40
+		mw.l 0x7F000010 0
+		mmc write 0x7F000000 0x1800 1
+	fi
 fi
 mw.l 0x7F100004 1
 if test "${phslot}" = b; then
