@@ -106,20 +106,10 @@ if [ "$BOARD" = a64 ]; then
     -o .variant-build/locmedia.o
   ccq -k "$B/drivers/locmedia/dmasupport.cpp" -O2 -fno-function-sections \
     -fno-data-sections "${EXTRA[@]}" "${MED[@]}" -o .variant-build/dmasupport.o
-  # caps.iType = EMediaHardDisk (TEMPORARY, until the SD/eMMC driver, P4): the IRAM C: reports a disk. S60 SSM's
-  # CheckUserDrive (customcmds ordinal 13) fails a RAM user drive with KErrNotFound -> the Fail state policy, which
-  # starts the UI without WSERV (apsexe died KErrNotFound in RWsSession::Connect; the boot idled; 2026-10-07)
-  sed "s/caps.iType=EMediaRam;/caps.iType=EMediaHardDisk;/" "$B/drivers/medint/iram.cpp" > .variant-build/iram_a64.cpp
-  # ... and as a "disk" F32 never enlarges it: give C: a fixed 128 MB at creation (512 MB = half the 1 GB the kernel maps: S60 ran out of memory, 2026-10-07) (cenrep died KErrDiskFull)
-  sed -i 's/^\(\s*\)TInt size=TInternalRamDrive::Size();/\1TInternalRamDrive::Wait(); if (TInternalRamDrive::Size() < (128<<20)) { TInt ar=TInternalRamDrive::Adjust(128<<20); Kern::Printf("[EKERN][iram] C: adjust r=%d size=%d max=%d", ar, TInternalRamDrive::Size(), TInternalRamDrive::MaxSize()); } TInternalRamDrive::Signal(); TInt size=TInternalRamDrive::Size();/' .variant-build/iram_a64.cpp
-  grep -q "Adjust(128<<20)" .variant-build/iram_a64.cpp || { echo "iram.cpp: size line not found"; exit 1; }
-  # ... and drop the RAM-only caps a disk must not have: the erase-block overload (= MaxSize, 512 MB: FAT format
-  # aligned its data area to it -> no free clusters, cenrep died KErrDiskFull) and the variable-size attribute
-  sed -i 's/caps.iEraseBlockSize=TInternalRamDrive::MaxSize();/caps.iEraseBlockSize=0;/; s/caps.iMediaAtt=KMediaAttVariableSize|KMediaAttFormattable;/caps.iMediaAtt=KMediaAttFormattable;/' .variant-build/iram_a64.cpp
-  # diagnosis (2026-10-07, "memory low" notes at boot): the size each Caps call reports -- what FAT formats C: from
-  sed -i 's/caps.iSize=m.Drive()->iPartitionLen;/caps.iSize=m.Drive()->iPartitionLen; Kern::Printf("[EKERN][iram] Caps iSize=%d total=%d", (TInt)caps.iSize, (TInt)TotalSizeInBytes());/' .variant-build/iram_a64.cpp
-  grep -q "caps.iEraseBlockSize=0;" .variant-build/iram_a64.cpp && grep -q "caps.iMediaAtt=KMediaAttFormattable;" .variant-build/iram_a64.cpp || { echo "iram.cpp: caps lines not found"; exit 1; }
-  grep -q "caps.iType=EMediaHardDisk;" .variant-build/iram_a64.cpp || { echo "iram.cpp: media type line not found"; exit 1; }
+  # the internal RAM drive (D:, estart.txt) is the 2010 driver unmodified: a variable-size RAM drive that grows with
+  # its content, as on a phone (and on the arm64 kernel). Its 2026-10-07 patches (report a hard disk, a fixed 128 MB)
+  # were for when it was C:; C: is the SD card now, and they kept 128 MB of RAM for an almost empty D:
+  cp "$B/drivers/medint/iram.cpp" .variant-build/iram_a64.cpp
   ccq -k .variant-build/iram_a64.cpp -I"$B/drivers/medint" -O2 -fno-function-sections \
     -fno-data-sections "${EXTRA[@]}" "${MED[@]}" -DInitExtension=InitExtension_medint \
     -DKernelModuleEntry=KernelModuleEntry_medint -DCreatePhysicalDevice=CreatePhysicalDevice_medint \
