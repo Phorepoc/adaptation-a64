@@ -1506,6 +1506,7 @@ static DThread* PcThread;					// the thread being sampled (the top CPU user at t
 static TUint32 PcVal[KPcSlots], PcHits[KPcSlots], PcOther;
 static void PcSampleFn(TAny*);
 static NTimer PcTimer(PcSampleFn, 0);
+static volatile TBool PcRunning;
 static void PcSampleFn(TAny*)
 	{
 	const TInt me = NKern::CurrentCpu();
@@ -1524,7 +1525,11 @@ static void PcSampleFn(TAny*)
 			}
 		send_resched_ipi(c);
 		}
-	PcTimer.Again(NKern::TimerTicks(2));
+	if (PcThread)
+		PcTimer.Again(NKern::TimerTicks(2));
+	else
+		PcRunning = EFalse;		// no busy thread to sample: stop (a 2 ms timer forever kept every idle round from
+								// suppressing the tick, power plan P5); the next report with one restarts it
 	}
 
 static void MonPcReport(DThread* aTop)
@@ -1541,8 +1546,7 @@ static void MonPcReport(DThread* aTop)
 	for (TInt s = 0; s < KPcSlots; ++s) PcVal[s] = PcHits[s] = 0;
 	PcOther = 0;
 	PcThread = aTop;
-	static TBool started;
-	if (!started) { started = ETrue; PcTimer.OneShot(NKern::TimerTicks(2)); }
+	if (aTop && !PcRunning) { PcRunning = ETrue; PcTimer.OneShot(NKern::TimerTicks(2)); }
 	}
 
 // HOTSPOTS (PhoneLab 'H', 2026-10-08, "Calendar's first launch = 9 s of Wserv"): the PC sampler above for EVERY busy
@@ -1690,7 +1694,13 @@ static void A64MonThreads()
 		b[n] = 0; ekseam_puts(b);
 		}
 	ekseam_puts("\n");
-	MonPcReport(top[0]);			// under the container lock: top[0] stays valid while it is recorded
+	// under the container lock: top[0] stays valid while it is recorded. Sampled only while it is BUSY (> 10 % of a
+	// core since the last report): an idle system keeps no 2 ms sampler running (power plan P5's tick suppression)
+	static TUint64 lastReport;
+	const TUint64 nowTs = NKern::Timestamp();
+	const TUint64 period = lastReport ? nowTs - lastReport : 0;
+	lastReport = nowTs;
+	MonPcReport(period && topd[0] * 10 > period ? top[0] : 0);
 	threads.Signal();
 	NKern::ThreadLeaveCS();
 	}
