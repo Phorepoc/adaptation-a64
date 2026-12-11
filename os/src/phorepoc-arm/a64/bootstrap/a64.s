@@ -134,7 +134,7 @@ InitialiseHardware	ROUT
 DoInitialiseHardware	ROUT
 		
 ; Hardware memory size is 128MB - 32MB reserved for bootloader
-		bl		GetRamMb					; the boot config's RAM size (R0, R1 only; LR is free here, R13 = return)
+		bl		GetRamMb					; the boot config's RAM size (R0-R3; LR is free here, R13 = return)
 		mov		r4, r0
 
 		bl		InitDebugPort
@@ -346,22 +346,67 @@ GetRamBanks	ROUT
 ; config (the SD sector 0x1801); no magic or an unsupported value =
 ; KHwRamSizeMb. Supported: multiples of 256 from 512 to 2816 (0x40000000..0xF0000000 -- the top 256 MB of the 3 GB
 ; phone stays outside Symbian: crumbs, later firmware areas; user, 2026-10-12). MMU off (physical read).
-; Modifies R0, R1 only; no stack needed.
+; Modifies R0-R3; no stack needed.
 ;*******************************************************************************
 GetRamMb	ROUT
+		; the DRAM FITTED, as the 64-bit kernel reads it (arm64 a64_aboot.h BoardExtraRam): the A64 DRAM controller
+		; (MCTL_COM 0x01C62000: CR = rank 0, +4 = rank 1) as U-Boot's SPL set it -- bit 0 dual rank, bit 2 eight banks,
+		; [7:4] row bits - 1, [11:8] log2(page) - 3. Rank bytes = page * banks << rows. 2026-12-10: the 32-bit image
+		; baked 2304 MB, more than a 2 GB phone has; now the RAM is measured and the boot config can only lower it.
+		ldr		r2, =0x01C62000
+		ldr		r0, [r2]				; CR rank 0
+		and		r1, r0, #0xF00
+		lsr		r1, r1, #8
+		add		r1, r1, #3				; log2(page)
+		tst		r0, #4
+		addne	r1, r1, #3				; 8 banks
+		addeq	r1, r1, #2				; 4 banks
+		and		r3, r0, #0xF0
+		lsr		r3, r3, #4
+		add		r3, r3, #1
+		add		r1, r1, r3				; log2(rank bytes)
+		sub		r1, r1, #20
+		mov		r3, #1
+		lsl		r3, r3, r1				; R3 = rank 0 MB
+		tst		r0, #1
+		beq		%FT1
+		ldr		r1, [r2, #4]			; CR rank 1 (0 = as rank 0)
+		cmp		r1, #0
+		moveq	r1, r0
+		and		r0, r1, #0xF00
+		lsr		r0, r0, #8
+		add		r0, r0, #3
+		tst		r1, #4
+		addne	r0, r0, #3
+		addeq	r0, r0, #2
+		and		r2, r1, #0xF0
+		lsr		r2, r2, #4
+		add		r2, r2, #1
+		add		r0, r0, r2
+		sub		r0, r0, #20
+		mov		r2, #1
+		add		r3, r3, r2, lsl r0		; + rank 1 MB
+1		cmp		r3, #0xC00				; the A64's DRAM window: at most 3 GB
+		movhi	r3, #0xC00
+		cmp		r3, #0x400				; an implausible read (under 1 GB): the default
+		movlo	r3, #(KHwRamSizeMb + 0x100)
+		sub		r3, r3, #0x100			; less the top 256 MB (crumbs, later firmware areas)
+		cmp		r3, #0x900				; at most 2304 (EKA2 pins free pages above 2 GB: more is no use)
+		movhi	r3, #0x900
+		; the boot config ({'PHRM', MB} from boot.cmd): a multiple of 256 MB, at least 512, below the measured size
 		ldr		r0, =KHwRamCfgAddr
 		ldr		r1, [r0]
-		ldr		r0, =0x4D524850			; 'PHRM'
-		cmp		r1, r0
-		ldreq	r0, =KHwRamCfgAddr
-		ldreq	r0, [r0, #4]
-		movne	r0, #KHwRamSizeMb
-		tst		r0, #0xFF				; a multiple of 256 MB
-		movne	r0, #KHwRamSizeMb
+		ldr		r2, =0x4D524850			; 'PHRM'
+		cmp		r1, r2
+		movne	r0, r3
+		bxne	lr
+		ldr		r0, [r0, #4]
+		tst		r0, #0xFF
+		movne	r0, r3
 		cmp		r0, #512
-		movlo	r0, #KHwRamSizeMb
-		cmp		r0, #0xB00				; 2816
-		movhi	r0, #KHwRamSizeMb
+		movlo	r0, r3
+		cmp		r0, r3
+		movhi	r0, r3
 		bx		lr
 
 ;*******************************************************************************
