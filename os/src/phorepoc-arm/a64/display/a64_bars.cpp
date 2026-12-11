@@ -241,7 +241,10 @@ static void TopDraw()
 	if (usedKB < 1024 * 1024) { p = PutDec(p, (usedKB + 512) / 1024); p = PutStr(p, "M"); }
 	else { const TUint t = (usedKB * 10 + 512 * 1024) / (1024 * 1024); p = PutDec(p, t / 10); *p++ = '.'; *p++ = (char)('0' + t % 10); p = PutStr(p, "G"); }
 	p = PutStr(p, "/");
-	p = PutDec(p, (RamTotalKB + 512 * 1024) / (1024 * 1024));
+	{	// the total in tenths of a GB: whole GB rounded 2.4 GB down to "2G" on a 3 GB phone (user, 2026-12-10)
+	const TUint t = (RamTotalKB / 1024 * 10 + 512) / 1024;
+	p = PutDec(p, t / 10); *p++ = '.'; *p++ = (char)('0' + t % 10);
+	}
 	p = PutStr(p, "G");
 	}
 	x += Text(x, 8, b, 3, RamTotalKB && RamFreeKB < RamTotalKB / 10 ? KAmber : KFg) + 8;
