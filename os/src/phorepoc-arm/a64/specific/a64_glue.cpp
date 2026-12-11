@@ -2063,7 +2063,9 @@ static void A64BatteryGuard()
 	BattPrint("at boot", b);
 	memcpy(BattLast, b, sizeof(b));
 	A64StatusBattery(b[3], BattChargeFlowing(b), b[2]);
-	if (b[2] >= KBattBootMv)
+	// a failed voltage read (-1) or an implausible one is no reason to stop the boot (the 64-bit guard has the same rule:
+	// b[2] > 0); only a real reading under KBattBootMv waits for charge
+	if (b[2] <= 0 || b[2] >= KBattBootMv)
 		return;
 	TInt noCharge = 0;
 	for (TInt n = 0; ; ++n)
@@ -2085,7 +2087,7 @@ static void A64BatteryGuard()
 		WdogKick();
 		NKern::Sleep(NKern::TimerTicks(4900));
 		WdogKick();
-		if (A64PmicReadBatt(b) != KErrNone)
+		if (A64PmicReadBatt(b) != KErrNone || b[2] <= 0)	// (a failed read ends the wait, as above)
 			break;
 		}
 	BattPrint("charged enough -- booting", b);
