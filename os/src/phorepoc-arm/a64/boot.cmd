@@ -89,6 +89,18 @@ sleep 1
 if test -z "${devtype}"; then setenv devtype mmc; setenv devnum 0; setenv distro_bootpart 1; fi
 setenv phslot a
 mmc dev ${devnum}
+# BOOT LOGS ON THE CARD (2026-12-11, for people trying the images: readable on any PC, no PhoneLab): on this FAT
+# partition, before anything else writes the card --
+#   phorepoc-log-b.txt / phorepoc-log-a.txt = the kernel's SD log of the LAST slot B / slot A boot (raw sectors
+#     4608.. / 4096..: "PHORELOG tot=.. stage=.." + the text ring; both kernels, a64_glue.cpp / a64_hw.h), copied
+#     before this boot's kernel writes over them;
+#   phorepoc-boot.txt = this script's own steps (phstep: slot, loads, failures), written just before `go` and on
+#     every failure path (phsave).
+# U-Boot's messages before this script cannot be kept (the board's U-Boot has no console record).
+if mmc read 0x7E000000 0x1200 0x600; then fatwrite ${devtype} ${devnum}:${distro_bootpart} 0x7E000000 phorepoc-log-b.txt 0xC0000; fi
+if mmc read 0x7E000000 0x1000 0x200; then fatwrite ${devtype} ${devnum}:${distro_bootpart} 0x7E000000 phorepoc-log-a.txt 0x40000; fi
+setenv phstep "script started; battery ${val}"
+setenv phsave 'env export -t 0x7E000000 phstep phslot phsize phram; fatwrite ${devtype} ${devnum}:${distro_bootpart} 0x7E000000 phorepoc-boot.txt ${filesize}'
 mmc read 0x7F000000 0x1800 1
 # slot B's length NOW: the boot-config read below reuses this buffer (2026-10-15: read after it, the length was the
 # config sector's word, the slot B read failed and the copy booted the stale golden image left at 0x80000000)
@@ -135,6 +147,8 @@ fi
 # Settings page write it). RAM MB -> {'PHRM', MB} at 0x402FFFF8 just before `go`; the bootstrap (a64.s GetRamMb)
 # accepts multiples of 256 MB from 512 to 2816 and falls back to 1024. No config sector = the image's baked value
 # (the board's image script RAM_MB, written into the same word).
+setexpr.l phstate *0x7F000004
+setenv phstep "${phstep}; slot ${phslot} (control state ${phstate}: 1 armed, 2 trying, 3 installed, 4 back from a trial)"
 setenv phram
 mmc read 0x7F000000 0x1801 1
 mw.l 0x7F100000 0x46434850
@@ -153,15 +167,21 @@ if test "${phslot}" = b; then
 	setexpr phsect ${phsize} + 1ff
 	setexpr phsect ${phsect} / 200
 	mw.l 0x80000000 0 0x400
-	if mmc read 0x80000000 0x220000 ${phsect}; then echo "Phorepoc: slot B read 0x${phsize} bytes"; else echo "Phorepoc: slot B read FAILED -> slot A"; reset; fi
+	if mmc read 0x80000000 0x220000 ${phsect}; then echo "Phorepoc: slot B read 0x${phsize} bytes"; setenv phstep "${phstep}; slot B read 0x${phsize} bytes"; else echo "Phorepoc: slot B read FAILED -> slot A"; setenv phstep "${phstep}; slot B read FAILED (0x${phsect} sectors) -> reset to slot A"; run phsave; reset; fi
 	gpio set PD18
 	gpio clear PD19
 	gpio clear PD20
 	sleep 2
 else
 	echo "Phorepoc: loading slot A (symbian.img from ${devtype} ${devnum}:${distro_bootpart})"
-	load ${devtype} ${devnum}:${distro_bootpart} 0x80000000 symbian.img
-	setenv phsize ${filesize}
+	if load ${devtype} ${devnum}:${distro_bootpart} 0x80000000 symbian.img; then
+		setenv phsize ${filesize}
+		setenv phstep "${phstep}; slot A symbian.img loaded 0x${phsize} bytes"
+	else
+		setenv phsize ${filesize}
+		setenv phstep "${phstep}; slot A symbian.img load FAILED (no golden image on this card?)"
+		run phsave
+	fi
 	gpio set PD18
 	gpio set PD19
 	gpio clear PD20
@@ -171,6 +191,9 @@ gpio clear PD18
 gpio clear PD19
 gpio set PD20
 sleep 1
+# the boot log, before the caches go off and slot B's watchdog is armed (the last card write of this script)
+setenv phstep "${phstep}; starting slot ${phslot} (copy + compare, then go)"
+run phsave
 dcache flush
 dcache off
 icache off
@@ -195,6 +218,8 @@ if true; then
 	gpio set PD18
 	gpio clear PD19
 	gpio set PD20
+	setenv phstep "${phstep}; the copy to 0x40200000 differs (RAM?) -> reset"
+	run phsave
 	sleep 10
 	if test "${phslot}" = b; then reset; fi
 	sleep 600
