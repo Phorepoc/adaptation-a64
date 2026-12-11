@@ -1304,6 +1304,24 @@ static void WdogTimerFn(TAny*)
 // restarting the count (seen on the phone 2026-10-05: 'R' did nothing once the feeding timer ran).
 extern "C" void A64WatchdogReboot()
 	{
+	// NEVER over an open SD transfer: a card left mid-write is skipped by the boot ROM, which then boots Mobian from the
+	// eMMC (the 64-bit kernel's BoardSafeReset rule since 2026-11-30, f4c5c0a; the 32-bit path lacked it until a
+	// phlink push + 'R' sent the phone to Mobian on 2026-12-11). Every SD user (media driver, log flusher, slot
+	// uploader) holds SdMutex per transfer: taking it waits for the running one to end and keeps any new one from
+	// starting (never released: the reset follows). Then the card's own busy (a write still programming) clears,
+	// bounded at 4 x 2 s with the watchdog fed, and only then the reset is armed. Outside thread context (a fault)
+	// SdLock() is a no-op and only the busy wait runs.
+	if (Smhc)
+		{
+		(void)SdLock();
+		for (TInt i = 0; i < 4; ++i)
+			{
+			WdogKick();
+			if (SdWaitClear(KSdStatus, KSdStatusCardBusy))
+				break;
+			}
+		WdogKick();
+		}
 	WdogRebooting = ETrue;
 	volatile TUint32* wdog = (volatile TUint32*)(KHwBaseCcuPio + 0xCA0);
 	wdog[0x14 / 4] = 1;						// CFG: whole system
