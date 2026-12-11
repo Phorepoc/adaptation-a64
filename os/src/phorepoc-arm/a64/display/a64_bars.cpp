@@ -634,11 +634,11 @@ extern "C" void A64BarsStart()
 		return;
 	NKern::ThreadEnterCS();
 	BarsDfc = new TDfc(BarsDfcFn, NULL, Kern::DfcQue0(), 1);
-	TMemoryInfoV1Buf mi;
-	if (Kern::HalFunction(EHalGroupKernel, EKernelHalMemoryInfo, &mi, NULL) == KErrNone)
-		RamTotalKB = (TUint)(mi().iTotalRamInBytes >> 10);
+	// the super page's total, unsigned: the HAL's TInt iTotalRamInBytes saturates at 2 GB (the 32-bit image's 2304 MB
+	// showed as "2.0G", the 64-bit one's 2.5 GB too)
+	RamTotalKB = (TUint)((TUint64)(TUint32)TheSuperPage().iTotalRamSize >> 10);
 #if defined(__SYMBIAN_LP64__)
-	RamTotalKB = (TUint)(TheSuperPage().iTotalRamSize >> 10);	// the HAL TInt saturates at 2 GB (3 GB phone)
+	RamTotalKB = (TUint)(TheSuperPage().iTotalRamSize >> 10);
 #endif
 	NKern::ThreadLeaveCS();
 	if (!BarsDfc)
