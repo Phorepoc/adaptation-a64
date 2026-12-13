@@ -316,7 +316,12 @@ static void BoardTickAp(TSubScheduler& ss)
 			return;
 		gPrintLock = 0;					// (CPU 0 may have stopped inside a print, holding the lock)
 		kputs("\n[wdog64] CPU 0's tick stopped at tick "); kputdec(t); kputs(" (seen from CPU "); kputdec((u64)c);
-		kputs(")\n");
+		{	// the print lock's last owner (BoardPrintEnter: cpu, caller, the line's first 3 bytes) and the dropped lines
+		volatile u32* o = (volatile u32*)(gCrumbVa + 0xF0);
+		kputs(") print lock: cpu "); kputhex(o[1]); kputs(" caller "); kputhex(o[2]); kputs(" text "); kputhex(o[3]);
+		kputs(" dropped "); kputdec(gPrintDropped);
+		}
+		kputs("\n");
 		for (TInt i = 0; i < 4; i++)
 			{
 			kputs("[wdog64]   cpu "); kputdec((u64)i); kputs(" last tick: pc "); kputhex(gTickPc[i]); kputs(" lr ");
