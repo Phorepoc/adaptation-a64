@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-or-later
 
 // a64_sdblk.cpp -- the AArch64 LP64 sibling of os/src/phorepoc-arm/a64/blk/a64sdblk.cpp (the 32-bit A64 driver): a
-// block device on the SD card = Syborg's NVMemory media driver (syborg_mednvmemory.cpp, compiled unmodified below)
+// block device on the SD card = Syborg's NVMemory media driver (syborg_mednvmemory.cpp; phe_mednvmemory.cpp below = it with the transfer engine rewritten)
 // over SMHC0 PIO. Built twice by the board.env fragment beside it, under the entry names adaptation-arm64
 // board/am_media.cpp starts: InitExtension_nvmem / CreatePhysicalDevice_nvmem = C: (local drive 1) and, with
 // -DA64SDBLK_E, InitExtension_nvmemE / CreatePhysicalDevice_nvmemE = E: (local drive 2).
