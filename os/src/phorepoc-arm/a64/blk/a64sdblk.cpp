@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-or-later
 
 // OURS (track): a persistent C: on the phone's SD card = Syborg's REAL
-// NVMemory media driver (oss.FCL.sf.adapt.Qemu/baseport/syborg/mednvmemory/syborg_mednvmemory.cpp, compiled unmodified
-// below) on partition 3 of the card (tools/phorepoc-arm/sd_layout.py). The same shape as virt/blk/virtblk.cpp: the
+// NVMemory media driver (oss.FCL.sf.adapt.Qemu/baseport/syborg/mednvmemory/syborg_mednvmemory.cpp; phe_mednvmemory.cpp
+// below = it with the transfer engine rewritten) on partition 3 of the card (tools/phorepoc-arm/sd_layout.py). The same shape as virt/blk/virtblk.cpp: the
 // driver only knows the Syborg NVMemory registers (a shared transfer buffer + offset/size/direction/execute, an
 // interrupt, STATUS = the sectors moved), so its ReadReg/WriteReg go to a small model of that device:
 //   - the device = a window onto P3 (start + size from the card's MBR, read once);
