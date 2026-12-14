@@ -435,8 +435,12 @@ static void FormatC()
 	const TUint start = e[8] | e[9] << 8 | e[10] << 16 | (TUint)e[11] << 24;
 	if (e[4] == 0 || start == 0)
 		{ A64BarsNotify(3, "Format C: failed: no partition 3 on the card"); return; }
+	// wipe sectors 0-11, not just 0: sfat32 mounts a FAT32 volume from its BACKUP boot sector (sector 6, sl_mnt32.cpp
+	// ReadBootSector) when sector 0 is invalid, so a sector-0-only wipe never formatted anything
 	memclr(s, sizeof(s));
-	const TBool ok = A64SdTransfer(start, 1, s, ETrue);
+	TBool ok = ETrue;
+	for (TUint i = 0; i < 12 && ok; ++i)
+		ok = A64SdTransfer(start + i, 1, s, ETrue);
 	ekseam_puts("[EKERN][bars] format C: boot sector "); ekseam_puthex(start); ekseam_puts(ok ? " wiped\n" : " FAILED\n");
 	A64BarsNotify(ok ? 1 : 3, ok ? "C: erased: S60 formats it on its next boot" : "Format C: failed: SD write error");
 	}

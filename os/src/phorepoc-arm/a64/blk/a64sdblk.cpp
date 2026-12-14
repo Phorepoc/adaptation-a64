@@ -157,7 +157,9 @@ static void SdBlkInit()
 		// build resets C: -- the user-facing mode (picked when switching to B) replaces this
 	TUint32 z[128];
 	memclr(z, sizeof(z));
-	const TBool ok = A64SdTransfer(S.iStart, 1, z, ETrue);
+	TBool ok = ETrue;	// sectors 0-11: sfat32 mounts from the backup boot sector (6) when sector 0 is invalid
+	for (TUint i = 0; i < 12 && ok; ++i)
+		ok = A64SdTransfer(S.iStart + i, 1, z, ETrue);
 	ekseam_puts(SDBLK_NAME "FACTORY RESET: C: boot sector wiped ok="); ekseam_puthex(ok); ekseam_puts("\n");
 	}
 #endif
