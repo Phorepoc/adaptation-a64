@@ -433,4 +433,4 @@ _LIT(KNVMemPddNameE, "Media.MEDNVMEMORY.E");
 #define WriteReg SdBlkWriteReg
 #define Interrupt SdNvInterrupt
 #define EIntNVMemoryDevice 0			// no such line on the A64: SdNvInterrupt ignores it
-#include "syborg_mednvmemory.cpp"
+#include "phe_mednvmemory.cpp"		// the upstream driver with a rewritten transfer engine (unaligned / split requests)

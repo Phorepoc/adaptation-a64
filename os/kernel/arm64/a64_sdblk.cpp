@@ -404,4 +404,4 @@ static inline void memclr8(TAny* aPtr, TInt aLen) { TUint8* p = (TUint8*)aPtr; w
 #define WriteReg SdBlkWriteReg
 #define Interrupt SdNvInterrupt
 #define EIntNVMemoryDevice 0
-#include "syborg_mednvmemory.cpp"
+#include "../../src/phorepoc-arm/a64/blk/phe_mednvmemory.cpp"	// the upstream driver with a rewritten transfer engine
