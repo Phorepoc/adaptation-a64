@@ -1,8 +1,11 @@
 # OURS (track): the A64 drive map for ESTART. Format: baseport/syborg/estart.txt.
 # C: = SD card partition 3 (local drive 1: Syborg's NVMemory driver over the SD PIO, src/phorepoc-arm/a64/blk/);
 # E: = SD card partition 4 = the rest of the card (local drive 2; S60's mass memory letter; F: = the memory card letter, free).
+# C: is rugged FAT + FS_SCANDRIVE (as on Nokia phones): the kernel reports rugged media (locmedia), and ESTART runs
+# ScanDrive at mount only on a rugged volume. A hard reset mid-write otherwise leaks clusters (chkdsk: "Unallocated
+# cluster contains a value != 0"); with ScanDrive the next boot repairs them.
 # D: = the internal RAM drive (local drive 0; lost on reboot -- a Nokia phone's D: is a RAM disk too).
-C:  1  EFAT32  FAT   0       FS_FORMAT_CORRUPT,FS_NOT_RUGGED    # SD P3 (FAT32)
+C:  1  EFAT32  FAT   0       FS_FORMAT_CORRUPT,FS_SCANDRIVE     # SD P3 (FAT32), rugged: ScanDrive at mount
 D:  0  ELOCAL  FAT   0       FS_FORMAT_COLD,FS_SYNC_DRIVE       # IRAM
 E:  2  EFAT32  FAT   0       FS_FORMAT_CORRUPT,FS_NOT_RUGGED    # SD P4 (FAT32) = the mass memory
 # (2026-10-15) E: is back: the 4 GiB size wrap fixed (a64sdblk.cpp SetTotalSizeInBytes) and a format no longer zero-fills
