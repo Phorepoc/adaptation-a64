@@ -10,13 +10,15 @@ E:  2  EFAT32  FAT   0       FS_FORMAT_CORRUPT,FS_NOT_RUGGED    # SD P4 (FAT32) 
 # (2026-10-16) file-server caches (the boot + first Applications-grid freezes: ~3350 synchronous writes per boot, mostly
 # FAT1 + FAT2 sectors, PhoneLab boot 654 [sdblk] hotW). Sections are read by F32Properties (sf_file_cache.cpp, sfat32
 # fat_config.cpp). Write-back is bounded by a 1 s dirty-data flush.
+# (2026-12-14) C: = E:'s settings: no write-back file cache, no FAT bit supercache. With FileCacheWrite ON a fresh C:
+# failed chkdsk ("size of file != clusters in chain") after two hard resets (PhoneLab boots 4762-4764); with these
+# settings the same format -> writes -> reset sequence stays clean (boots 4766-4769).
 [DriveC]
 FileCacheRead ON
 FileCacheReadAhead ON
-FileCacheWrite ON
 FileCacheSize 1024
-DirtyDataFlushTime 1000
 FAT_FAT32LruCache 512,12,9
+FAT_FAT32_UseBitSupercache 0
 [DriveE]
 FileCacheRead ON
 FileCacheReadAhead ON
