@@ -144,6 +144,13 @@ if [ "${SECONDARY:-minisec}" = "efile" ]; then
   if [ "${BOARD:-syborg}" = a64 ] && [ "${PHOREPOC:-0}" != 1 ] && [ -f emitter/phfs.exe ]; then
     mkdir -p .fb-out; printf 'start phfs\r\n' > .fb-out/autoexec.bat
     SEC_ARGS+=(--xip 'Sys\Bin\phfs.exe=emitter/phfs.exe' --data "AUTOEXEC.BAT=.fb-out/autoexec.bat")
+    # the card's C: and E: (FAT32): golden mounts them with its own drive map, which never formats or repairs (recovery)
+    if [ -f emitter/efat32.fsy ]; then
+      SEC_ARGS+=(--xip 'Sys\Bin\EFAT32.FSY=emitter/efat32.fsy')
+      for i in "${!SEC_ARGS[@]}"; do
+        [ "${SEC_ARGS[$i]}" = "Sys${BS}Data${BS}estart.txt=$ESTART_TXT" ] && SEC_ARGS[$i]="Sys${BS}Data${BS}estart.txt=src/phorepoc-arm/a64/estart_golden.txt"
+      done
+    fi
   fi
   # EWSRV built from its own mmp (the component build) imports the key translator and the domain client as DLLs;
   # the older bespoke ewsrv build compiled them in

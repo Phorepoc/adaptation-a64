@@ -1,0 +1,6 @@
+# OURS: the GOLDEN image's drive map (the recovery image, recipes/golden.sh in the board). As estart.txt, but golden never
+# repairs or formats the card on its own: C: and E: are mounted as they are (no FS_FORMAT_CORRUPT, no FS_SCANDRIVE) --
+# a damaged C: stays readable for recovery instead of being wiped at boot. No file-server write cache.
+C:  1  EFAT32  FAT   0       0                                  # SD P3 (FAT32)
+D:  0  ELOCAL  FAT   0       FS_FORMAT_COLD,FS_SYNC_DRIVE       # IRAM
+E:  2  EFAT32  FAT   0       0                                  # SD P4 (FAT32) = the mass memory
