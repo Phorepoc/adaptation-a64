@@ -151,6 +151,12 @@ if [ "${SECONDARY:-minisec}" = "efile" ]; then
         [ "${SEC_ARGS[$i]}" = "Sys${BS}Data${BS}estart.txt=$ESTART_TXT" ] && SEC_ARGS[$i]="Sys${BS}Data${BS}estart.txt=src/phorepoc-arm/a64/estart_golden.txt"
       done
     fi
+    # GOLDEN_EXTRA: more programs for the golden ROM, linked into emitter/ by the board's golden recipe (the recovery
+    # terminals: phettyd + pheshell for PhoneLab's Terminal panel through phfs, zsh + the Open C stack it imports)
+    for f in ${GOLDEN_EXTRA:-}; do
+      [ -f "emitter/$f" ] || { echo "GOLDEN_EXTRA: no emitter/$f"; exit 1; }
+      SEC_ARGS+=(--xip "Sys${BS}Bin${BS}$f=emitter/$f")
+    done
   fi
   # EWSRV built from its own mmp (the component build) imports the key translator and the domain client as DLLs;
   # the older bespoke ewsrv build compiled them in
