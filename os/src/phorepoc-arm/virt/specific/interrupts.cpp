@@ -82,6 +82,10 @@ TUint32 SyborgInterrupt::IrqDispatch(TUint32 aVector)
 			return aVector;
 		}
 	}
+	// the kernel's random generator (Math::Random, /dev/random) is seeded only from what the variant gives it: the
+	// time of each device interrupt, 1 bit per sample (srandombuff.cpp; free once seeded), as Linux credits every
+	// device interrupt. The 2010 template did this in two drivers only; the tick above is periodic, so it is left out.
+	Interrupt::AddTimingEntropy();
 	NKern::Interrupt(aVector - KFirstSpi);
 	return aVector;
 }
