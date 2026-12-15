@@ -392,7 +392,8 @@ TInt CPhFs::Tty(TInt aOp, const TUint8* aP, TInt aLen)
 	case EPhTtyNew:
 		if (aLen < 8)
 			break;
-		r = iTty.New((TInt)Le32(aP), (TInt)Le32(aP + 4));
+		// an optional third word = the shell (TPheShellKind: 0 ESHELL, 1 zsh); older PCs send cols + rows only
+		r = iTty.New((TInt)Le32(aP), (TInt)Le32(aP + 4), aLen >= 12 ? (TInt)Le32(aP + 8) : EPheShellEshell);
 		if (r >= 0)
 			{ AppendLe32(iRep, (TUint32)r); r = KErrNone; }
 		break;
