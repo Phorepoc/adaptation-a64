@@ -28,6 +28,10 @@ static u64 gCrumbVa = PA2VA(A64_CRUMB_PA);	// the bootstrap's map (soc_boot.inc:
 // system lives, and right before every SD write (a64_hw.h sd_log_flush, a64_sdblk.cpp) -- no reset may cut a write
 static inline void WdogFeed() { *(volatile u32*)PA2VA(0x01C20CB0UL) = (0xA57u << 1) | 1u; }
 extern "C" void A64WdogFeed() { WdogFeed(); }
+// the idle handler's skipped ticks (a64_idle64.cpp, tick suppression: CPU 0 slept through them, interrupts off): the
+// tick count moves on by them, as the timer queue does, so the trial watchdog's feed and the CPU-0-stall watch see the
+// time that went by (a64_idle64.cpp PostWakeup; aboot.cpp's gTicks counts only the ticks that fired)
+extern "C" void A64TicksSkipped(TUint32 aTicks) { __atomic_add_fetch(&gTicks, (u64)aTicks, __ATOMIC_RELEASE); }
 #define A64_SDLOG_FEED() WdogFeed()
 #include "a64_hw.h"
 
@@ -251,8 +255,14 @@ static inline void BoardTickLate(u64 t)
 		}
 	if (!stop)
 		{
-		if ((t % 2000) == 0)
+		// every 2 s of ticks, by elapsed count: a tick-suppressed sleep moves t on by up to 2000 at once (A64TicksSkipped),
+		// stepping over any exact multiple (boot.cmd's 16 s WDOG0 then resets the board raw -- mid SD transfer = Mobian)
+		static u64 fedAt;
+		if (t - fedAt >= 2000 || t < fedAt)
+			{
+			fedAt = t;
 			WdogFeed();
+			}
 		if (t == 30000 || t == 90000 || t == 300000)
 			A64FbDump("milestone", t);
 		return;
@@ -288,7 +298,9 @@ static inline void BoardTickLate(u64 t)
 // reports where CPU 0 was at its last tick (and the others), then runs the trial's stop path itself (the screen dump,
 // the final SD flush, our own reset), counting its own ticks.
 #ifndef A64_TICK_STALL_MS
-#define A64_TICK_STALL_MS 2000
+// 3 s: above the idle handler's longest tick-suppressed sleep (a64_idle64.cpp KMaxIdleTicks = 2 s, during which the
+// tick count stands still), far below boot.cmd's 16 s WDOG0
+#define A64_TICK_STALL_MS 3000
 #endif
 #define BOARD_HAS_TICK_AP 1
 #ifndef ARM64_AP_WATCH_MS

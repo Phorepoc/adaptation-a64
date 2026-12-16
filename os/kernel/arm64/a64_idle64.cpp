@@ -29,6 +29,7 @@ namespace
 const TLinAddr KGicDistVa = 0xFFFFFF8001C81000ul;	// the GIC-400 at the board's I/O map (KBoardMaps: PA + KVA_OFF)
 const TLinAddr KGicCpuVa  = 0xFFFFFF8001C82000ul;
 
+extern "C" void A64TicksSkipped(TUint32 aTicks);	// a64_aboot.h (the board's tick count)
 const TInt KMinIdleTicks = 2;
 const TInt KMaxIdleTicks = 2000;		// at most 2 s per sleep
 TUint64 TooCloseToTick;					// 200 us in counter ticks
@@ -135,7 +136,10 @@ void DA64IdleHandler::PostWakeup(TInt aCpuMask, TBool /*aLastCpu*/)
 			}
 		SetCntpCval(ItsT0 + (TUint64)s * TheTickReload);			// back on the 1 ms phase
 		if (s > 0)
+			{
 			NTimerQ::Advance(s);
+			A64TicksSkipped((TUint32)s);		// the board's tick count too (the trial watchdog's feed, the stall watch)
+			}
 		++ItsSleeps;
 		ItsSkipped += (TUint32)s;
 		if (now >= ItsT0 + (TUint64)ItsN * TheTickReload)
