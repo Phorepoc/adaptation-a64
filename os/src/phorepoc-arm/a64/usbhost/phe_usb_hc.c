@@ -180,6 +180,23 @@ phe_usb_irq_poll(void *arg)
 	callout_reset(&phe_usb_irq_callout, 1, phe_usb_irq_poll, NULL);
 }
 
+/*
+ * The service timer's next deadline (phe_usb_ekern.cpp RearmTick) without the 1-tick poll: with the controllers'
+ * interrupt lines bound, the poll matters only while the stack waits inside the kshim's cv_timedwait() (which runs
+ * callout_process() itself, on this thread, so the interrupt's DFC cannot run then). Outside those waits the
+ * interrupt brings the service run, and the idle phone gets ticks to suppress (power plan P5).
+ */
+int
+phe_usb_next_ticks_unpolled(void)
+{
+	int n;
+
+	callout_stop(&phe_usb_irq_callout);
+	n = callout_next_ticks();
+	callout_reset(&phe_usb_irq_callout, 1, phe_usb_irq_poll, NULL);
+	return (n);
+}
+
 static void
 phe_usb_root_load(void *arg)
 {

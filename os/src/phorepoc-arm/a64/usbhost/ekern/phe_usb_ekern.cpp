@@ -121,9 +121,11 @@ static void TickFn(TAny*)
 	{
 	gServiceDfc->Add();
 	}
+extern "C" int phe_usb_next_ticks_unpolled(void);	// phe_usb_hc.c: the same without the 1-tick interrupt poll
 static void RearmTick()
 	{
-	TInt n = callout_next_ticks();
+	// interrupt lines bound: the controller's interrupt brings the next service run, so only the real callouts count
+	TInt n = gIrqCount > 0 ? phe_usb_next_ticks_unpolled() : callout_next_ticks();
 	if (n < 0 || n > KUsbIdleTicks)
 		n = KUsbIdleTicks;
 	if (n < 1)
@@ -292,10 +294,11 @@ static void DumpDfcFn(TAny*)
 
 extern "C" void phe_usb_irq_attach(int aIrq)
 	{
-#ifndef A64_H3TEST
-	// the phone polls the controllers (the service DFC runs every tick, the kshim callout every tick): the GIC lines
-	// stay unbound. Boot 2728: the hang came right after the EHCI1 line was enabled (ISR -> mask -> DFC -> unmask
-	// re-fires without end, the storm of boot 2682, and CPU 0 -- the debug link, the watchdog feed -- stops).
+#if !defined(A64_H3TEST) && defined(A64_USB_POLL_ONLY)
+	// the old phone setup: the controllers polled every tick, GIC lines unbound. It came from boot 2728, whose hang was
+	// blamed on the EHCI1 line -- but boot 2731 (lines unbound) hung the same way: the first OHCI1 register access, not
+	// an interrupt storm (journal 2026-11-17 continuation 8; the phone runs EHCI only since). Boot 2682's storm was the
+	// CSI line. Polling every tick left the idle handler no tick to suppress (202k of 203k refusals, boot 5083).
 	ekseam_puts("[usbh] irq line left unbound: polled\n");
 	(void)aIrq;
 	return;
