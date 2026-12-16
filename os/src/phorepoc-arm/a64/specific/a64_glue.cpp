@@ -1952,6 +1952,10 @@ static void PwListHandlers()
 // (K::Fault -> Kern::Restart, e.g. a system-critical WSERV panic) must fall back to golden A, else a crashing slot-B
 // image loops forever (2026-10-16, boots 687-723: the user had to catch a 1 s window to force golden).
 static volatile TBool RestartDeliberate;
+// set by the variant HAL (virt/specific/assp.cpp 0x50480001) for the user's Restart only: sysmon's restart of a crashed
+// system process is an EPwRestart too and must fall back to golden A (2026-12-13, the arm64 slot B loop)
+static volatile TBool RestartMarkedByUser;
+void A64MarkDeliberateRestart() { RestartMarkedByUser = ETrue; }
 extern "C" void __real__ZN4Kern7RestartEi(TInt aMode);
 extern "C" void __wrap__ZN4Kern7RestartEi(TInt aMode)
 	{
@@ -1989,7 +1993,7 @@ public:
 			}
 		else if (iTargetState == EPwRestart)
 			{
-			RestartDeliberate = ETrue;
+			RestartDeliberate = RestartMarkedByUser;
 			Kern::Restart(0);
 			}		// SSM's restart ends HERE (boot 484: target 3 returned = a half shut-down phone);
 									// Kern::Restart is wrapped: slot B re-armed, the SD log flushed, PSCI reset

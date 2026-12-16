@@ -280,6 +280,16 @@ TInt Syborg::VariantHal(TInt aFunction, TAny* a1, TAny* a2)
 			kumemput32(a1, &x, sizeof(TInt));
 			break;
 	    }
+#ifdef __A64__
+		case 0x50480001:	// PHOREPOC: the user's Restart (SysAp) -- only it arms slot B again (a64_glue.cpp)
+	    {
+			if (!Kern::CurrentThreadHasCapability(ECapabilityPowerMgmt, __PLATSEC_DIAGNOSTIC_STRING("Checked by Phorepoc deliberate restart")))
+				return KErrPermissionDenied;
+			extern void A64MarkDeliberateRestart();
+			A64MarkDeliberateRestart();
+			break;
+	    }
+#endif
 		case EVariantHalCustomRestart:
 	    {
             __KERNEL_CAPABILITY_CHECK(
