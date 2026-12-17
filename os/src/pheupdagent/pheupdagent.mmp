@@ -1,0 +1,17 @@
+// Copyright The Phorepoc Authors
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-or-later
+
+// pheupdagent.mmp -- the OTA update agent (pheupdagent.cpp): the 2010 FOTA stack's vendor half. "apply" writes the package
+// fotaserver's update.req names into the inactive A/B slot through the "PheOta.A64" LDD; "result" reports the outcome
+// in update.resp. TCB: the LDD rewrites the system image; AllFiles: fotaserver's private folder.
+TARGET			pheupdagent.exe
+TARGETTYPE		exe
+UID				0x1000007a 0xE7015760
+CAPABILITY		TCB AllFiles
+VENDORID		0
+
+OS_LAYER_SYSTEMINCLUDE
+USERINCLUDE		../phorepoc-arm/a64/specific
+SOURCEPATH		.
+SOURCE			pheupdagent.cpp
+LIBRARY			euser.lib efsrv.lib estor.lib

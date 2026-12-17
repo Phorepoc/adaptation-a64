@@ -76,6 +76,7 @@ extern "C" TInt A64HotStop(TUint8* aBuf, TInt aMax);	// 'H' 0: the hotspots hist
 // (phfs_ldd.cpp; contract phfs_api.h), its answer streams back as blob kind 4 {status LE32, data}
 extern "C" TInt PhFsSubmit(TInt aOp, const TUint8* aData, TInt aLen);
 extern "C" void PhFsInstall();
+extern "C" void PheOtaInstall();		// specific/pheota_ldd.cpp: the OTA update agent's slot writer
 const TInt KFsMaxRequest = 4096 + 512;
 const TInt KBlobMax = 256 * 1024;
 static TUint8 BlobBuf[KBlobMax];
@@ -1290,5 +1291,6 @@ extern "C" TInt PhLinkStart()
 		return KErrNoMemory;
 	TheLink = link;
 	PhFsInstall();
+	PheOtaInstall();
 	return link->Start();
 	}

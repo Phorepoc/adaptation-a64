@@ -147,6 +147,9 @@ if [ "$BOARD" = a64 ]; then
   ccq -k src/phorepoc-arm/a64/usbcc/phfs_ldd.cpp -O2 -fno-function-sections \
     -fno-data-sections "${EXTRA[@]}" "${USB[@]}" -o .variant-build/phfs_ldd.o
   VAROBJS+=(.variant-build/phfs_ldd.o)
+  # ... and the OTA slot writer: the "PheOta.A64" LDD the update agent (pheupdagent.exe) writes the inactive A/B slot through
+  ccq -k src/phorepoc-arm/a64/specific/pheota_ldd.cpp -O2 -fno-function-sections     -fno-data-sections "${EXTRA[@]}" -o .variant-build/pheota_ldd.o
+  VAROBJS+=(.variant-build/pheota_ldd.o)
   # Display (P4): NuttX's A64 display drivers (Apache-2.0, vendored unmodified) + our glue a64_display.cpp
   DN=src/phorepoc-arm/a64/display/nuttx
   ARMGCC="$(dirname "${SYMBIAN_GXX:-/c/Program Files (x86)/Arm GNU Toolchain arm-none-eabi/14.2 rel1/bin/arm-none-eabi-g++}")/arm-none-eabi-gcc"

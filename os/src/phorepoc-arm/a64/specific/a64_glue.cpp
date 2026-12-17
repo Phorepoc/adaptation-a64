@@ -758,6 +758,14 @@ static TUint SlotTarget()
 		return AbInactive(s) == 0x41 ? KSlotASector : KSlotBSector;
 	return KSlotBSector;
 	}
+// the OTA LDD's Info (pheota_ldd.cpp): {A/B card, active slot, trial slot, trial state, the largest image}
+extern "C" void A64AbInfo(TUint32* aOut5)
+	{
+	TUint32 s[128];
+	const TBool ab = Smhc && AbCard(s);
+	aOut5[0] = ab; aOut5[1] = ab ? s[9] : 0; aOut5[2] = ab ? s[10] : 0; aOut5[3] = ab ? s[11] : 0;
+	aOut5[4] = 1024u << 20;		// KSlotBMax (below): both slots are 1 GiB
+	}
 static TBool CtlWrite(TUint32 aState, TUint32 aLen, TUint32 aSum)
 	{
 	TUint32 s[128];
