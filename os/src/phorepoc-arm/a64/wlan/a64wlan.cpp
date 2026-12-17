@@ -123,9 +123,13 @@ static void PollDfc(TAny*)
 #endif
 	if (IrqAttached)
 		{
-		if (++PollCount % 150 == 0)									// every 30 s: is the interrupt really coming?
-			{ ekseam_puts("[wlan] card interrupts so far "); ekseam_puthex(IrqCount);
-			  ekseam_puts("[wlan]   throttled "); ekseam_puthex(IrqThrottled); }
+		static TUint32 reportAt;									// every 30 s (by time: the poll period varies)
+		if ((TInt)(NKern::TickCount() - reportAt) >= 0)
+			{
+			reportAt = NKern::TickCount() + NKern::TimerTicks(30000);
+			ekseam_puts("[wlan] card interrupts so far "); ekseam_puthex(IrqCount);
+			ekseam_puts("[wlan]   throttled "); ekseam_puthex(IrqThrottled);
+			}
 		IrqBurst = 0;
 		A64SdioIrqUnmask();
 		}
