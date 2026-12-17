@@ -156,6 +156,36 @@ else
 		mmc write 0x7F000000 0x1800 1
 	fi
 fi
+# A/B (production cards, 2026-12-17; docs: the OTA plan): {'PHAB', active, trial slot, trial state, lenA, sumA, lenB,
+# sumB} at control sector +0x20. Slots are 0x41 'A' (raw 0x20000) / 0x42 'B' (raw 0x220000). Trial state 1 = armed by the
+# update agent: marked 2 (TRYING) and booted once; found still TRYING = the trial died: marked 3 (FAILED, the active
+# kernel reports it) and the active slot boots. The kernel's good-boot mark makes a TRYING trial the active slot.
+# No 'PHAB' (every dev card) = the logic above, unchanged.
+setenv phsector 220000
+mw.l 0x7F100000 0x42414850
+if cmp.l 0x7F000020 0x7F100000 1; then
+	setexpr.l phabslot *0x7F000024
+	setexpr.l phabts *0x7F00002C
+	if test "${phabts}" = 1; then
+		setexpr.l phabslot *0x7F000028
+		mw.l 0x7F00002C 2
+		mmc write 0x7F000000 0x1800 1
+		setenv phstep "${phstep}; A/B: trial of slot ${phabslot}"
+	elif test "${phabts}" = 2; then
+		mw.l 0x7F00002C 3
+		mmc write 0x7F000000 0x1800 1
+		setenv phstep "${phstep}; A/B: the trial failed, back to the active slot"
+	fi
+	setenv phslot b
+	if test "${phabslot}" = 41; then
+		setenv phsector 20000
+		setexpr.l phsize *0x7F000030
+	else
+		setexpr.l phsize *0x7F000038
+	fi
+	echo "Phorepoc: A/B card -- slot ${phabslot} (sector 0x${phsector})"
+	setenv phstep "${phstep}; A/B: slot ${phabslot}"
+fi
 # BOOT CONFIG (2026-10-12): SD sector 0x1801 = {'PHCF', RAM MB, ...}, the user's settings (PhoneLab / a Symbian
 # Settings page write it). RAM MB -> {'PHRM', MB} at 0x402FFFF8 just before `go`; the bootstrap (a64.s GetRamMb)
 # accepts multiples of 256 MB from 512 to 2816 and falls back to 1024. No config sector = the image's baked value
@@ -180,7 +210,7 @@ if test "${phslot}" = b; then
 	setexpr phsect ${phsize} + 1ff
 	setexpr phsect ${phsect} / 200
 	mw.l 0x80000000 0 0x400
-	if mmc read 0x80000000 0x220000 ${phsect}; then echo "Phorepoc: slot B read 0x${phsize} bytes"; setenv phstep "${phstep}; slot B read 0x${phsize} bytes"; else echo "Phorepoc: slot B read FAILED -> slot A"; setenv phstep "${phstep}; slot B read FAILED (0x${phsect} sectors) -> reset to slot A"; run phsave; reset; fi
+	if mmc read 0x80000000 ${phsector} ${phsect}; then echo "Phorepoc: slot B read 0x${phsize} bytes"; setenv phstep "${phstep}; slot B read 0x${phsize} bytes"; else echo "Phorepoc: slot B read FAILED -> slot A"; setenv phstep "${phstep}; slot B read FAILED (0x${phsect} sectors) -> reset to slot A"; run phsave; reset; fi
 	gpio set PD18
 	gpio clear PD19
 	gpio clear PD20
