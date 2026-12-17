@@ -124,6 +124,16 @@ if cmp.l 0x7F000000 0x7F100000 2; then
 		mw.l 0x7F200000 0 0x2000
 		mmc write 0x7F200000 0x1420000 0x40
 		mmc write 0x7F200000 0x420000 0x40
+		# phorepoc.ini (2026-12-17, production cards; the Raspberry Pi config.txt idea): read on this first boot only,
+		# its text (up to 255 bytes) goes into the control sector at +0x100 for the kernel, which applies it to the MBR
+		# (C: size, E:) and clears it. No file = the defaults. U-Boot's setexpr is hex-only, so the kernel parses it.
+		mw.b 0x7F000100 0 0x100
+		if load ${devtype} ${devnum}:${distro_bootpart} 0x7E000000 phorepoc.ini; then
+			if itest ${filesize} > ff; then setenv filesize ff; fi
+			cp.b 0x7E000000 0x7F000100 ${filesize}
+			echo "Phorepoc: new card -- phorepoc.ini taken (0x${filesize} bytes)"
+			setenv phstep "${phstep}; phorepoc.ini taken"
+		fi
 		mw.l 0x7F000010 0
 		mmc write 0x7F000000 0x1800 1
 	fi

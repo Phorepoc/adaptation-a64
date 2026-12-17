@@ -101,6 +101,102 @@ public:
 	static TInt Clear(TInt) { return KErrNone; }
 	};
 
+#ifndef A64SDBLK_E
+// PHOREPOC.INI (2026-12-17, production cards: sd_layout.py PHOREPOC_CARD_LAYOUT=production):
+// on a new card's first boot boot.cmd copies P1's phorepoc.ini (up to 255 bytes of text) into the control sector at
+// +0x100. Here -- the C: driver comes up before E:'s -- it is applied to the MBR once and cleared:
+//   c_size_mib=<MiB>   C:'s size (default: the card image's 8191); never a multiple of 4096 (the 2010 driver's
+//                      32-bit size check -- one MiB less is taken)
+//   e=rest | none      E: = the rest of the card (default) | no E: partition
+// E: then starts 1 MiB after C:, with size 0: E:'s driver sizes it to the end of the card (its first-boot path).
+// Only on the production layout (C: = P3 at 0x420000); anything else ignores the file.
+const TUint KCtlSector = 0x1800, KIniOffset = 0x100, KProdCStart = 0x420000;
+
+static TUint IniDec(const char* aP, const char* aEnd)
+	{
+	TUint v = 0;
+	while (aP < aEnd && *aP >= '0' && *aP <= '9' && v < 0x10000000u)
+		v = v * 10 + (TUint)(*aP++ - '0');
+	return v;
+	}
+
+static TBool IniKey(const char* aP, const char* aEnd, const char* aKey, const char*& aVal)
+	{
+	while (*aKey && aP < aEnd && *aP == *aKey) { ++aP; ++aKey; }
+	if (*aKey) return EFalse;
+	while (aP < aEnd && (*aP == ' ' || *aP == '\t')) ++aP;
+	if (aP >= aEnd || *aP != '=') return EFalse;
+	++aP;
+	while (aP < aEnd && (*aP == ' ' || *aP == '\t')) ++aP;
+	aVal = aP;
+	return ETrue;
+	}
+
+static void PhorepocIni(TUint32* aMbr)
+	{
+	TUint32 ctl[128];
+	if (S.iStart != KProdCStart || !A64SdTransfer(KCtlSector, 1, ctl, EFalse))
+		return;
+	char* t = (char*)ctl + KIniOffset;
+	if (!t[0])
+		return;
+	const char* end = t + 0xFF;
+	TUint cmib = 0;
+	TInt eNone = -1;
+	for (const char* p = t; p < end && *p; )
+		{
+		while (p < end && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) ++p;
+		const char* v;
+		if (IniKey(p, end, "c_size_mib", v))
+			cmib = IniDec(v, end);
+		else if (IniKey(p, end, "e", v))
+			eNone = (v + 4 <= end && v[0] == 'n' && v[1] == 'o' && v[2] == 'n' && v[3] == 'e') ? 1 : 0;
+		while (p < end && *p && *p != '\n') ++p;					// the rest of the line (comments included)
+		}
+	ekseam_puts(SDBLK_NAME "phorepoc.ini: c_size_mib="); ekseam_puthex(cmib); ekseam_puts(" e_none="); ekseam_puthex(eNone);
+	ekseam_puts("\n");
+	TUint32 probe[128];
+	const TUint card = A64SdCardSectors(S.iStart, probe);
+	TUint8* w = (TUint8*)aMbr + 446;
+	TBool changed = EFalse;
+	if (cmib && card > S.iStart + 2 * 2048)
+		{
+		if ((cmib & 4095) == 0) --cmib;
+		TUint maxMib = (card - S.iStart) / 2048 - 1;				// room for the 1 MiB gap
+		if (cmib > maxMib) cmib = maxMib;
+		S.iSectors = cmib * 2048;
+		for (TInt i = 0; i < 4; ++i) w[16 * 2 + 12 + i] = (TUint8)(S.iSectors >> (8 * i));
+		changed = ETrue;
+		}
+	const TUint eStart = S.iStart + S.iSectors + 2048;				// E: 1 MiB after C: (as the card image)
+	if (eNone == 1)
+		{
+		memclr(w + 16 * 3, 16);										// no P4: E:'s driver finds no partition, no E:
+		changed = ETrue;
+		}
+	else if (changed && w[16 * 3 + 4])
+		{
+		for (TInt i = 0; i < 4; ++i) { w[16 * 3 + 8 + i] = (TUint8)(eStart >> (8 * i)); w[16 * 3 + 12 + i] = 0; }
+		}
+	TBool ok = ETrue;
+	if (changed)
+		{
+		ok = A64SdTransfer(0, 1, aMbr, ETrue);
+		if (ok && eNone != 1 && eStart + 0x40 < card)
+			{
+			memclr(probe, sizeof(probe));							// whatever an older layout left at E:'s new start
+			for (TUint i = 0; i < 0x40 && ok; ++i)
+				ok = A64SdTransfer(eStart + i, 1, probe, ETrue);
+			}
+		}
+	memclr(t, 0x100);												// applied once: later boots keep the user's drives
+	const TBool cleared = A64SdTransfer(KCtlSector, 1, ctl, ETrue);
+	ekseam_puts(SDBLK_NAME "phorepoc.ini applied: C: sectors="); ekseam_puthex(S.iSectors); ekseam_puts(" E: start=");
+	ekseam_puthex(eNone == 1 ? 0 : eStart); ekseam_puts(" ok="); ekseam_puthex(ok); ekseam_puts(" cleared="); ekseam_puthex(cleared);
+	ekseam_puts("\n");
+	}
+#endif
+
 static void SdBlkInit()
 	{
 	if (S.iInit)
@@ -123,6 +219,9 @@ static void SdBlkInit()
 		}
 	S.iStart = e[8] | (e[9] << 8) | (e[10] << 16) | (e[11] << 24);
 	S.iSectors = e[12] | (e[13] << 8) | (e[14] << 16) | (e[15] << 24);
+#ifndef A64SDBLK_E
+	PhorepocIni(mbr);
+#endif
 #ifdef A64SDBLK_E
 	{	// every boot: P4 must end at the end of the card (the card's CSD). Size 0 = this card's first boot; a wrong
 		// size = an earlier bad measurement (a CMD17 probe once wrote ~130 GiB) -- then E:'s boot sector is wiped
