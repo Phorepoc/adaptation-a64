@@ -257,7 +257,9 @@ static inline void BoardTickLate(u64 t)
 		{
 		// every 2 s of ticks, by elapsed count: a tick-suppressed sleep moves t on by up to 2000 at once (A64TicksSkipped),
 		// stepping over any exact multiple (boot.cmd's 16 s WDOG0 then resets the board raw -- mid SD transfer = Mobian)
-		static u64 fedAt;
+		// fedAt starts at ~0: the FIRST tick feeds (boot.cmd's count started at `go`; a big ROM's bootstrap took most of
+		// the 16 s and the old first feed at t = 2000 came too late: v0.22.2/v0.22.3 arm64 raw-reset, 2026-12-17)
+		static u64 fedAt = ~(u64)0;
 		if (t - fedAt >= 2000 || t < fedAt)
 			{
 			fedAt = t;
