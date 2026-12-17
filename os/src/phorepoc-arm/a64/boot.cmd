@@ -116,11 +116,14 @@ if cmp.l 0x7F000000 0x7F100000 2; then
 	# (P3, sector 0x1420000: sd_layout.py) to stay under balenaEtcher's 5 GiB decompress-first limit, so whatever an
 	# older install left there is cleared once here -- its first 64 sectors (boot sector, FSInfo, backup) -- and
 	# ESTART formats a fresh C: (FS_FORMAT_CORRUPT). The word is cleared, so later boots keep the user's C:.
+	# Also sector 0x420000 (2026-12-17): the arm64 C: on a dev card, THE C: on a production card (P3) -- the card
+	# image no longer carries zeros there, so it ends with slot B's data.
 	setexpr.l phfr *0x7F000010
 	if test "${phfr}" = 48535246; then
 		echo "Phorepoc: new card -- clearing the old C:"
 		mw.l 0x7F200000 0 0x2000
 		mmc write 0x7F200000 0x1420000 0x40
+		mmc write 0x7F200000 0x420000 0x40
 		mw.l 0x7F000010 0
 		mmc write 0x7F000000 0x1800 1
 	fi
