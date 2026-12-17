@@ -45,6 +45,37 @@ static TBool CtlWrite(TUint32 aState, TUint32 aLen, TUint32 aSum)
 	return A64SdSlotIo(KA64CtlSector, 1, CtlBuf, ETrue);
 	}
 
+// A/B (production cards; the 32-bit a64_glue.cpp's A64AbCommit, boot.cmd's 'PHAB' record at the control sector's
+// words 8..15 {magic, active, trial slot, trial state, lenA, sumA, lenB, sumB}): the first "UI up" ping (a64_dispglue.cpp,
+// the HWRM plug-in's thread) makes a TRYING trial the active slot. No 'PHAB' (dev cards) = nothing.
+const TUint32 KAbMagic = 0x42414850;
+static TUint32 AbBootSlot;
+static TBool AbRead()
+	{
+	return A64SdSlotIo(KA64CtlSector, 1, CtlBuf, EFalse) && CtlBuf[0] == KCtlMagic && CtlBuf[8] == KAbMagic;
+	}
+static void AbBootInfo()
+	{
+	if (!AbRead())
+		return;
+	AbBootSlot = (CtlBuf[11] == 2) ? CtlBuf[10] : CtlBuf[9];
+	Kern::Printf("[EKERN][ab] A/B card: active=%x trial=%x state=%x running=%x", CtlBuf[9], CtlBuf[10], CtlBuf[11], AbBootSlot);
+	if (CtlBuf[11] == 3)
+		Kern::Printf("[EKERN][ab] the last update's trial boot FAILED: still on the active slot");
+	}
+extern "C" void A64AbCommit()
+	{
+	static TBool done;
+	if (done || !AbBootSlot)
+		return;
+	done = ETrue;
+	if (!AbRead() || CtlBuf[11] != 2 || CtlBuf[10] != AbBootSlot)
+		return;
+	CtlBuf[9] = AbBootSlot; CtlBuf[10] = 0; CtlBuf[11] = 0;
+	const TBool ok = A64SdSlotIo(KA64CtlSector, 1, CtlBuf, ETrue);
+	Kern::Printf("[EKERN][ab] trial boot good: slot %x %s", AbBootSlot, ok ? "is now the active slot" : "-- commit write FAILED");
+	}
+
 // A DELIBERATE restart (the power menu's Restart: board/am_power.cpp, adaptation-arm64) from slot B arms slot B again,
 // so the same image comes back; from golden A it stays A. A fault's restart (Kern::Restart) does not come here and the
 // one-shot trial falls back to A, so a crashing slot B image cannot loop. The 32-bit a64_glue.cpp's RestartDeliberate
@@ -423,6 +454,7 @@ extern "C" void A64PhLinkStartAll()
 		Kern::Printf("[EKERN][slot] %s, slot B len=%08x", c[1] == KStTrying ? "running slot B (one-shot boot)" :
 			c[1] == KStGood ? "running slot B (good)" :
 			c[1] == KStBad ? "running slot A (back from slot B's one-shot boot)" : "running slot A", c[2]);
+	AbBootInfo();
 	TInt r;
 #ifdef A64_USBHOST
 	// the USB host first, as the 32-bit a64_glue.cpp starts it (the modem on USB1)

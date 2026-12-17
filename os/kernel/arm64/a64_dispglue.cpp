@@ -65,6 +65,7 @@ static TBool BattChargeFlowing(const TInt* b) { return b[4] > 0; }
 
 // The UI hang guard's inputs (a64_glue.cpp's UiGuardPing / UiBootGuardS): the HWRM power-state plug-in pings every 10 s
 // while WSERV and the home screen exist; the trial watchdog (a64_aboot.h, BoardTickLate) notes when the count moves
+extern "C" void A64AbCommit();
 extern "C" { volatile TUint32 gA64UiPings; volatile TUint32 gA64UiBootGuardS = 180; }
 
 // the vibration motor's switch pin (the board's a64_board_config.h), active high, as a64_glue.cpp's A64Vibra
@@ -125,7 +126,8 @@ public:
 			}
 		if (aFunction == EPhHalPowerGuardPing)
 			{
-			__atomic_add_fetch(&gA64UiPings, 1, __ATOMIC_RELAXED);
+			if (__atomic_add_fetch(&gA64UiPings, 1, __ATOMIC_RELAXED) == 1)
+				A64AbCommit();		// the first "UI up" = a good boot (a64_phlinkglue.cpp: an A/B trial becomes active)
 			return KErrNone;
 			}
 		if (aFunction == EPhHalPowerGuardTimeout)

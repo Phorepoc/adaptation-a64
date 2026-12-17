@@ -797,6 +797,7 @@ static void A64ReplayPreviousLog(TBool aForce)
 	ekseam_puts("\n[EKERN][slot] ===== replay ends\n");
 	}
 
+static void A64AbBootInfo();			// the A/B record (below)
 static void A64SlotBootInfo()
 	{
 	TUint32 c[4];
@@ -813,6 +814,48 @@ static void A64SlotBootInfo()
 	if (c[1] == KStTrying || c[1] == KStGood)
 		SdLogBase = KSdLogSectorB;
 	A64ReplayPreviousLog(c[1] == KStBad);	// slot B died before its USB link came up: its SD log is all there is
+	A64AbBootInfo();
+	}
+
+// A/B (production cards, 2026-12-17; adaptation-a64 boot.cmd): {'PHAB', active, trial slot, trial state, lenA, sumA,
+// lenB, sumB} at control sector +0x20 (words 8..15). Slots 0x41 'A' / 0x42 'B'; trial state 2 = TRYING (boot.cmd marked it
+// when it booted the trial), 3 = the trial FAILED (boot.cmd fell back). No 'PHAB' = a dev card: nothing here runs.
+const TUint32 KAbMagic = 0x42414850;
+static TUint32 AbBootSlot;				// the slot this kernel booted from (0 = not an A/B card)
+static TBool AbCommitDone;
+static TBool AbRead(TUint32* aSec)
+	{
+	const TBool locked = SdLock();
+	const TBool ok = SdReadSector(KCtlSector, aSec);
+	SdUnlock(locked);
+	return ok && aSec[0] == KCtlMagic && aSec[8] == KAbMagic;
+	}
+static void A64AbBootInfo()
+	{
+	TUint32 s[128];
+	if (!Smhc || !AbRead(s))
+		return;
+	AbBootSlot = (s[11] == 2) ? s[10] : s[9];
+	ekseam_puts("[EKERN][ab] A/B card: active="); ekseam_puthex(s[9]); ekseam_puts(" trial="); ekseam_puthex(s[10]);
+	ekseam_puts(" state="); ekseam_puthex(s[11]); ekseam_puts(" running="); ekseam_puthex(AbBootSlot); ekseam_puts("\n");
+	if (s[11] == 3)
+		ekseam_puts("[EKERN][ab] the last update's trial boot FAILED: still on the active slot\n");
+	}
+// called from the guard timer once the UI is up: a TRYING trial becomes the active slot (the old one stays as the fallback)
+static void A64AbCommit()
+	{
+	if (AbCommitDone || !AbBootSlot)
+		return;
+	AbCommitDone = ETrue;
+	TUint32 s[128];
+	if (!AbRead(s) || s[11] != 2 || s[10] != AbBootSlot)
+		return;
+	s[9] = AbBootSlot; s[10] = 0; s[11] = 0;
+	const TBool locked = SdLock();
+	const TBool ok = SdWriteSector(KCtlSector, s);
+	SdUnlock(locked);
+	ekseam_puts(ok ? "[EKERN][ab] trial boot good: slot " : "[EKERN][ab] commit write FAILED for slot ");
+	ekseam_puthex(AbBootSlot); ekseam_puts(ok ? " is now the active slot\n" : "\n");
 	}
 
 // phlink 'B': arm slot B again (PENDING) for one more one-shot boot (boot.cmd); the caller reboots
@@ -1260,6 +1303,8 @@ static TBool UiGuardTripped()
 	if (!start)
 		start = now | 1;
 	const TUint32 last = UiLastPing;
+	if (last)
+		A64AbCommit();					// the first "UI up" = a good boot: an A/B trial becomes the active slot
 	const char* why = 0;
 	if (!last)
 		{
