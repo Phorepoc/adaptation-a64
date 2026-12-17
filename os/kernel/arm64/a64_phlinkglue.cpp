@@ -89,6 +89,13 @@ static void AbBootInfo()
 	if (CtlBuf[11] == 3)
 		Kern::Printf("[EKERN][ab] the last update's trial boot FAILED: still on the active slot");
 	}
+// the OTA LDD's Info (a64/specific/pheota_ldd.cpp): {A/B card, active slot, trial slot, trial state, the largest image}
+extern "C" void A64AbInfo(TUint32* aOut5)
+	{
+	const TBool ab = AbRead();
+	aOut5[0] = ab; aOut5[1] = ab ? CtlBuf[9] : 0; aOut5[2] = ab ? CtlBuf[10] : 0; aOut5[3] = ab ? CtlBuf[11] : 0;
+	aOut5[4] = 1024u << 20;		// both slots are 1 GiB (as the 32-bit a64_glue.cpp)
+	}
 extern "C" void A64AbCommit()
 	{
 	static TBool done;
