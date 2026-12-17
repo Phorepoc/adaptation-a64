@@ -223,6 +223,11 @@ static void SdBlkInit()
 	PhorepocIni(mbr);
 #endif
 #ifdef A64SDBLK_E
+	{	// phorepoc.ini still pending (the C: driver applies it, possibly moving E:): no E: on this one boot
+	TUint32 ctl[128];
+	if (A64SdTransfer(0x1800, 1, ctl, EFalse) && ((const char*)ctl)[0x100])
+		{ ekseam_puts(SDBLK_NAME "phorepoc.ini not applied yet: no E: this boot\n"); S.iSectors = 0; return; }
+	}
 	{	// every boot: P4 must end at the end of the card (the card's CSD). Size 0 = this card's first boot; a wrong
 		// size = an earlier bad measurement (a CMD17 probe once wrote ~130 GiB) -- then E:'s boot sector is wiped
 		// too, so ESTART formats it afresh at the right size

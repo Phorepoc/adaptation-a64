@@ -224,7 +224,7 @@ public:
 	static TInt Clear(TInt) { return KErrNone; }
 	};
 
-#ifdef A64SDBLK_E
+// (both copies, 2026-12-17: C:'s phorepoc.ini clamp needs the card size too)
 // the card's size in sectors from its CSD (CMD7 deselect, CMD3 RCA, CMD9 CSD, CMD7 select: the 32-bit a64_glue.cpp
 // A64SdCardSectors); 0 = could not tell. SDHC/SDXC (CSD v2) only, as every card the phone takes.
 static TBool SdCommand(TUint32 aCmd, TUint32 aArg)
@@ -255,6 +255,96 @@ static TUint SdCardSectors()
 	if (!(ok && sel && (csd[3] >> 30) == 1)) return 0;
 	return ((((csd[2] & 0x3F) << 16) | (csd[1] >> 16)) + 1) * 1024;
 	}
+
+// PRODUCTION CARDS (2026-12-17, sd_layout.py PHOREPOC_CARD_LAYOUT=production): C: is the MBR's P3, which starts at this
+// kernel's C: sector (A64SD_C_START) -- its SIZE comes from the MBR (phorepoc.ini may change it), not A64SD_C_SECTORS.
+// A dev card's P3 lies elsewhere (the 32-bit C:): the fixed window. Returns C:'s sector count.
+static TUint CSectorsFromMbr(const TUint32* aMbr)
+	{
+	const TUint8* m = (const TUint8*)aMbr;
+	const TUint8* p3 = m + 446 + 16 * 2;
+	const TUint start = p3[8] | (p3[9] << 8) | (p3[10] << 16) | ((TUint)p3[11] << 24);
+	const TUint size = p3[12] | (p3[13] << 8) | (p3[14] << 16) | ((TUint)p3[15] << 24);
+	if (m[510] == 0x55 && m[511] == 0xAA && IsFatType(p3[4]) && start == KC64Start && size)
+		return size;
+	return KC64Sectors;
+	}
+
+#ifndef A64SDBLK_E
+// PHOREPOC.INI on a production card (the 32-bit a64sdblk.cpp PhorepocIni, same rules): boot.cmd copied P1's
+// phorepoc.ini into the control sector at +0x100 on the card's first boot; applied to the MBR once, then cleared.
+//   c_size_mib=<MiB> (never a multiple of 4096: one MiB less)   e=rest | none
+static TUint IniDec(const char* aP, const char* aEnd)
+	{
+	TUint v = 0;
+	while (aP < aEnd && *aP >= '0' && *aP <= '9' && v < 0x10000000u) v = v * 10 + (TUint)(*aP++ - '0');
+	return v;
+	}
+static TBool IniKey(const char* aP, const char* aEnd, const char* aKey, const char*& aVal)
+	{
+	while (*aKey && aP < aEnd && *aP == *aKey) { ++aP; ++aKey; }
+	if (*aKey) return EFalse;
+	while (aP < aEnd && (*aP == ' ' || *aP == '\t')) ++aP;
+	if (aP >= aEnd || *aP != '=') return EFalse;
+	++aP;
+	while (aP < aEnd && (*aP == ' ' || *aP == '\t')) ++aP;
+	aVal = aP;
+	return ETrue;
+	}
+static void PhorepocIni(TUint32* aMbr)
+	{
+	const TUint KCtl = 6144, KIni = 0x100;
+	TUint32 ctl[128];
+	if (!SdRead(KCtl, 1, ctl)) return;
+	char* t = (char*)ctl + KIni;
+	if (!t[0]) return;
+	const char* end = t + 0xFF;
+	TUint cmib = 0;
+	TInt eNone = -1;
+	for (const char* q = t; q < end && *q; )
+		{
+		while (q < end && (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n')) ++q;
+		const char* v;
+		if (IniKey(q, end, "c_size_mib", v)) cmib = IniDec(v, end);
+		else if (IniKey(q, end, "e", v)) eNone = (v + 4 <= end && v[0] == 'n' && v[1] == 'o' && v[2] == 'n' && v[3] == 'e') ? 1 : 0;
+		while (q < end && *q && *q != '\n') ++q;
+		}
+	TUint8* w = (TUint8*)aMbr + 446;
+	const TUint p3Start = w[32 + 8] | (w[32 + 9] << 8) | (w[32 + 10] << 16) | ((TUint)w[32 + 11] << 24);
+	TUint cSectors = CSectorsFromMbr(aMbr);
+	TBool changed = EFalse;
+	if (p3Start == KC64Start)
+		{
+		const TUint card = SdCardSectors();
+		if (cmib && card > p3Start + 2 * 2048)
+			{
+			if ((cmib & 4095) == 0) --cmib;
+			const TUint maxMib = (card - p3Start) / 2048 - 1;
+			if (cmib > maxMib) cmib = maxMib;
+			cSectors = cmib * 2048;
+			for (TInt i = 0; i < 4; ++i) w[32 + 12 + i] = (TUint8)(cSectors >> (8 * i));
+			changed = ETrue;
+			}
+		const TUint eStart = p3Start + cSectors + 2048;
+		if (eNone == 1) { for (TInt i = 0; i < 16; ++i) w[48 + i] = 0; changed = ETrue; }
+		else if (changed && w[48 + 4])
+			for (TInt i = 0; i < 4; ++i) { w[48 + 8 + i] = (TUint8)(eStart >> (8 * i)); w[48 + 12 + i] = 0; }
+		TBool ok = ETrue;
+		if (changed)
+			{
+			ok = SdWrite(0, 1, aMbr, 0, 1);
+			if (ok && eNone != 1 && eStart + 0x40 < card)
+				{
+				static TUint32 zero[128];
+				for (TUint i = 0; i < 0x40 && ok; ++i) ok = SdWrite(eStart + i, 1, zero, eStart, eStart + 0x40);
+				}
+			}
+		Kern::Printf(SDBLK_NAME "phorepoc.ini: c_size_mib %d e_none %d -> C: sectors %x, E: start %x, ok %d", cmib, eNone,
+			cSectors, eNone == 1 ? 0 : eStart, ok);
+		}
+	for (TInt i = 0; i < 0x100; ++i) t[i] = 0;
+	SdWrite(KCtl, 1, ctl, KCtl, KCtl + 1);
+	}
 #endif
 
 static void SdBlkInit()
@@ -263,6 +353,14 @@ static void SdBlkInit()
 	S.iInit = ETrue;
 #ifndef A64SDBLK_E
 	S.iStart = KC64Start; S.iSectors = KC64Sectors;
+	{	// a production card: C: = P3 (its size from the MBR, after phorepoc.ini); a dev card: the fixed window
+	TUint32 mbr[128];
+	if (SdRead(0, 1, mbr))
+		{
+		PhorepocIni(mbr);
+		S.iSectors = CSectorsFromMbr(mbr);
+		}
+	}
 	WriteLo = S.iStart; WriteHi = S.iStart + S.iSectors;
 	Kern::Printf(SDBLK_NAME "C: = sectors %x + %x", S.iStart, S.iSectors);
 #ifdef A64SD_C_ERASE
@@ -288,7 +386,13 @@ static void SdBlkInit()
 	// E: must end at the end of the card. Size 0 = a new card ("to the end of the card": sd_layout.py): measure the
 	// card and write E:'s size into the MBR, as the 32-bit a64sdblk.cpp does (2026-12-10: a new 64-bit card left E:
 	// at 0 sectors and the media driver faulted on the zero size -> reset -> boot loop). Never a zero-size E:.
-	if (S.iSectors == 0 && S.iStart >= KC64Start + KC64Sectors)
+	{	// phorepoc.ini still pending (the C: driver applies it, possibly moving E:): no E: on this one boot
+	TUint32 ctl[128];
+	if (SdRead(6144, 1, ctl) && ((const char*)ctl)[0x100])
+		{ Kern::Printf(SDBLK_NAME "phorepoc.ini not applied yet: no E: this boot"); S.iStart = 0; S.iSectors = 0; return; }
+	}
+	const TUint cEnd = KC64Start + CSectorsFromMbr(mbr);		// C:'s end: P3's on a production card, the fixed window else
+	if (S.iSectors == 0 && S.iStart >= cEnd)
 		{
 		const TUint card = SdCardSectors();
 		if (card > S.iStart + 2048)
@@ -304,7 +408,7 @@ static void SdBlkInit()
 	if (S.iSectors == 0)
 		{ Kern::Printf(SDBLK_NAME "P%d has no size (card not measured): no E:", KMbrPart + 1); S.iStart = 0; return; }
 	// writable only when E: lies past C: (the 32-bit image's first boot writes E:'s real size into the MBR)
-	if (S.iStart >= KC64Start + KC64Sectors && S.iSectors) { WriteLo = S.iStart; WriteHi = S.iStart + S.iSectors; }
+	if (S.iStart >= cEnd && S.iSectors) { WriteLo = S.iStart; WriteHi = S.iStart + S.iSectors; }
 	Kern::Printf(SDBLK_NAME "P%d: type %x start %x sectors %x (%s)", KMbrPart + 1, e[4], S.iStart, S.iSectors,
 		WriteHi ? "writable" : "READ-ONLY: not after C:");
 #endif
