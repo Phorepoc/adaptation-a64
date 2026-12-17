@@ -186,6 +186,8 @@ phe_usb_irq_poll(void *arg)
  * callout_process() itself, on this thread, so the interrupt's DFC cannot run then). Outside those waits the
  * interrupt brings the service run, and the idle phone gets ticks to suppress (power plan P5).
  */
+int callout_next_ticks(void);	/* kshim bsd_kernel.c (no header declares it) */
+
 int
 phe_usb_next_ticks_unpolled(void)
 {
