@@ -109,11 +109,13 @@ static TBool SetClock(TUint aSrc, TUint aN, TUint aM, TBool aNewMode, TUint aOcl
 	}
 
 // one command, polled; the response (if any) is left in RESP0..3
+static TUint QuietFails;		// commands sent with aWhat = 0 (no log line) that failed
+static TBool NoLog;				// Cmd52 sends without a log line (only around the I/O reset)
 static TBool Cmd(TUint32 aFlags, TUint aIndex, TUint32 aArg, const char* aWhat)
 	{
 	if (!WaitClear(KStas, KStaCardBusy))
 		{
-		ekseam_puts("[sdio] "); ekseam_puts(aWhat); ekseam_puts(": card busy before the command\n");
+		ekseam_puts("[sdio] "); ekseam_puts(aWhat ? aWhat : "CMD52 (I/O reset)"); ekseam_puts(": card busy before the command\n");
 		return EFalse;
 		}
 	S(KRintr) = 0xFFFFFFFFu;
@@ -129,7 +131,10 @@ static TBool Cmd(TUint32 aFlags, TUint aIndex, TUint32 aArg, const char* aWhat)
 	S(KRintr) = r & ~KRintSdio;
 	if (!(r & KRintCmdDone) || (r & KRintErrors))
 		{
-		ekseam_puts("[sdio] "); ekseam_puts(aWhat); Say(" FAILED rint=", r);
+		if (aWhat)
+			{ ekseam_puts("[sdio] "); ekseam_puts(aWhat); Say(" FAILED rint=", r); }
+		else
+			++QuietFails;
 		return EFalse;
 		}
 	return ETrue;
@@ -139,7 +144,7 @@ static TBool Cmd(TUint32 aFlags, TUint aIndex, TUint32 aArg, const char* aWhat)
 static TInt Cmd52(TUint aFn, TUint aAddr, TBool aWrite, TUint8 aData, TBool aQuiet = EFalse)
 	{
 	const TUint32 arg = (aWrite ? 1u << 31 : 0) | (aFn << 28) | (aWrite ? 1u << 27 : 0) | ((aAddr & 0x1FFFF) << 9) | (aWrite ? aData : 0);
-	if (!Cmd(KCmdResp | KCmdCrc, 52, arg, aQuiet ? "CMD52" : "CMD52"))
+	if (!Cmd(KCmdResp | KCmdCrc, 52, arg, NoLog ? (const char*)0 : "CMD52"))	// NoLog (the I/O reset): QuietFails counts it
 		return -1;
 	const TUint32 r5 = S(KResp0);
 	if (r5 & 0xCB00)										// R5 flags: COM_CRC, ILLEGAL_COMMAND, ERROR, FUNCTION_NUMBER, OUT_OF_RANGE
@@ -687,8 +692,14 @@ extern "C" TBool A64SdioHostInit()
 		return EFalse;
 	// the I/O card reset (CCCR ABORT RES), CMD0 + init clocks, CMD5 until ready, CMD3, CMD7
 		{
+		// (a card already in its initial state may leave these unanswered -- Linux's sdio_reset ignores the result too;
+		// 2026-12-17: they logged "CMD52 FAILED rint=0x100" (response timeout) on ~1 boot in 2, every one of them fine)
+		const TUint before = QuietFails;
+		NoLog = ETrue;
 		const TInt abort = Cmd52(0, 0x06, EFalse, 0, ETrue);
 		Cmd52(0, 0x06, ETrue, (TUint8)((abort < 0 ? 0 : abort) | 0x08), ETrue);
+		NoLog = EFalse;
+		Say("[sdio] I/O reset sent, unanswered commands=", QuietFails - before);
 		Wait(20);
 		}
 	if (!Cmd(KCmdSendInit, 0, 0, "CMD0"))
