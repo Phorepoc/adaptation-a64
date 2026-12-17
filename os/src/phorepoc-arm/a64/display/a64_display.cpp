@@ -1199,7 +1199,9 @@ static void FrameDfcFn(TAny*)
 		}
 	if (DisplayReady)
 		FrameSample();
-	FrameTimer.OneShot(NKern::TimerTicks(KFrameMs));
+	// screen off (or not up yet): nothing scans out, so look once a second instead of every frame -- a 16 ms timer
+	// kept CPU 0 from suppressing its tick while the phone slept (24k idle refusals, b5083)
+	FrameTimer.OneShot(NKern::TimerTicks(DisplayReady ? KFrameMs : 1000));
 	}
 
 // Show aPhys (aLin: SetCaptureLin). ETrue = the post completes at a vblank (the
