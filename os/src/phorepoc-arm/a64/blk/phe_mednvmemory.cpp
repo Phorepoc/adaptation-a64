@@ -198,7 +198,10 @@ TInt DMediaDriverNVMemory::DoCreate(TInt /*aMediaId*/)
 	Int64 size=GetNVMemSize()<<KDiskSectorShift;
 	if( size<=0 )
 		{
-		Kern::Fault("DMediaDriverNVMemory zero size nv memory array", 0);
+		// PHOREPOC (2026-12-17, a 16 GB card): no partition on this card (E: on a card smaller than
+		// the layout) = no drive, not a kernel fault (the original faulted the whole phone at every boot)
+		__DEBUG_PRINT("DMediaDriverNVMemory::DoCreate: zero size -> KErrNotReady");
+		return KErrNotReady;
 		}
 	SetTotalSizeInBytes(size);
 	// Some dfc initialization
