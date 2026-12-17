@@ -187,9 +187,15 @@ static TBool SdRead(TUint aSector, TUint aCount, TUint32* aBuf)
 extern "C" const TUint KA64CtlSector = 6144;
 extern "C" const TUint KA64SlotBSector = 0x220000;
 extern "C" const TUint KA64SlotBEnd = (TUint)A64SD_C_START > 0x220000u ? (TUint)A64SD_C_START : 0x220000u + (0x40000000u >> 9);
+// slot A (raw 0x20000..0x220000) exists on A/B (production) cards only; a64_phlinkglue.cpp sets this once it has read
+// the control sector's 'PHAB' record (on a dev card the range is the unused gap after P1)
+extern "C" volatile TBool gA64SlotAOk = EFalse;
+extern "C" const TUint KA64SlotASector = 0x20000;
 extern "C" TBool A64SdSlotIo(TUint aSector, TUint aCount, TUint32* aBuf, TBool aWrite)
 	{
 	TUint lo = KA64SlotBSector, hi = KA64SlotBEnd;
+	if (gA64SlotAOk && aSector >= KA64SlotASector && aSector < KA64SlotBSector)
+		{ lo = KA64SlotASector; hi = KA64SlotBSector; }
 	if (aSector == KA64CtlSector && aCount == 1)
 		{ lo = KA64CtlSector; hi = KA64CtlSector + 1; }
 	if (aCount == 0 || aSector < lo || aSector > hi || aCount > hi - aSector)

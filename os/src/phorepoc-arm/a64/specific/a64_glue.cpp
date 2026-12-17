@@ -738,11 +738,43 @@ static TBool CtlRead(TUint32* aCtl)
 	return ok;
 	}
 
+// On an A/B card ('PHAB' at words 8..15, boot.cmd) the writer targets the INACTIVE slot and the states map onto the
+// record: BAD = no trial (the inactive slot is half-written), PENDING = arm that slot's trial with its len/sum. The
+// 'PHSL' words stay as written at install time. Dev cards: the 'PHSL' record alone, as before.
+const TUint KSlotASector = 0x20000;		// production cards only (sd_layout.py: P2 = slot A + slot B)
+static TBool AbCard(TUint32* aSec)
+	{
+	const TBool locked = SdLock();
+	const TBool ok = SdReadSector(KCtlSector, aSec);
+	SdUnlock(locked);
+	return ok && aSec[0] == KCtlMagic && aSec[8] == 0x42414850;
+	}
+static TUint32 AbInactive(const TUint32* aSec) { return aSec[9] == 0x42 ? 0x41 : 0x42; }
+// the sector the slot writer uses: the inactive slot on an A/B card, else slot B
+static TUint SlotTarget()
+	{
+	TUint32 s[128];
+	if (Smhc && AbCard(s))
+		return AbInactive(s) == 0x41 ? KSlotASector : KSlotBSector;
+	return KSlotBSector;
+	}
 static TBool CtlWrite(TUint32 aState, TUint32 aLen, TUint32 aSum)
 	{
 	TUint32 s[128];
-	memclr(s, sizeof(s));
-	s[0] = KCtlMagic; s[1] = aState; s[2] = aLen; s[3] = aSum;
+	if (AbCard(s))
+		{
+		const TUint32 slot = AbInactive(s);
+		const TUint w = slot == 0x41 ? 12 : 14;		// lenA/sumA or lenB/sumB
+		if (aState == KStPending)
+			{ s[w] = aLen; s[w + 1] = aSum; s[10] = slot; s[11] = 1; }
+		else
+			{ s[10] = 0; s[11] = 0; }
+		}
+	else
+		{
+		memclr(s, sizeof(s));
+		s[0] = KCtlMagic; s[1] = aState; s[2] = aLen; s[3] = aSum;
+		}
 	const TBool locked = SdLock();
 	const TBool ok = SdWriteSector(KCtlSector, s);
 	SdUnlock(locked);
@@ -862,6 +894,14 @@ static void A64AbCommit()
 extern "C" TInt A64SlotRearm()
 	{
 	TUint32 c[4];
+	TUint32 ab[128];
+	if (Smhc && AbCard(ab))
+		{	// an A/B card: arm the inactive slot again with ITS length + sum
+		const TUint w = AbInactive(ab) == 0x41 ? 12 : 14;
+		if (ab[w] == 0)
+			return KErrNotFound;
+		return CtlWrite(KStPending, ab[w], ab[w + 1]) ? KErrNone : KErrGeneral;
+		}
 	if (!Smhc || !CtlRead(c) || c[0] != KCtlMagic || c[2] == 0)
 		return KErrNotFound;
 	return CtlWrite(KStPending, c[2], c[3]) ? KErrNone : KErrGeneral;
@@ -878,6 +918,7 @@ const TUint KUpBytes = KUpRun * 512;
 static TUint32 UpBufs[2][KUpRun * 128];
 static TUint32* UpBuf = UpBufs[0];
 static TUint UpFill, UpLen, UpDone, UpSum, UpNext;
+static TUint UpBase = 0x220000;				// the slot being written (SlotTarget at the upload's start)
 static volatile TBool UpOk;
 static volatile TUint32 UpActiveSince, UpLastProgress;	// NKern::TickCount(); 0 = no upload (WdogTimerFn's stall guard)
 // the CPU governor holds the clock still while a USB upload streams (a64_cpufreq.cpp: every switch parks the CPU on
@@ -947,7 +988,7 @@ extern "C" TInt A64SlotUploadBegin(TUint aLen, TUint aSum)
 	{
 	if (!Smhc || aLen == 0 || aLen > KSlotBMax)
 		return KErrArgument;
-	UpReset(KSlotBSector, aLen);
+	UpReset(UpBase = SlotTarget(), aLen);
 	UpSum = aSum;
 	UpWriteTicks = UpWaitTicks = 0;
 	UpStartTick = NKern::TickCount();
@@ -1025,7 +1066,7 @@ extern "C" TInt A64SlotUploadEnd(TUint* aSum)
 	if (!UpOk)
 		return KErrCorrupt;
 	TUint32 sum = 0;
-	for (TUint sec = KSlotBSector; sec < UpNext; sec += KUpRun)
+	for (TUint sec = UpBase; sec < UpNext; sec += KUpRun)
 		{
 		const TUint n = UpNext - sec < KUpRun ? UpNext - sec : KUpRun;
 		if (!A64SdTransfer(sec, n, UpBuf, EFalse))
@@ -1063,11 +1104,12 @@ extern "C" TInt A64SlotHashBlocks(TUint aLen, TUint32* aOut, TInt aMax)
 	if (!Smhc || aLen == 0 || aLen > KSlotBMax)
 		return KErrArgument;
 	const TUint sectors = (aLen + 511) / 512;
+	const TUint base = SlotTarget();
 	TInt n = 0;
 	for (TUint s = 0; s < sectors && n < aMax; s += KUpRun)
 		{
 		const TUint c = sectors - s < KUpRun ? sectors - s : KUpRun;
-		if (!A64SdTransfer(KSlotBSector + s, c, UpBuf, EFalse))
+		if (!A64SdTransfer(base + s, c, UpBuf, EFalse))
 			return KErrCorrupt;
 		aOut[n++] = BlockHash(UpBuf, c * 128);
 		}
@@ -1079,7 +1121,7 @@ extern "C" TInt A64SlotPatchBegin(TUint aOff, TUint aLen)
 	if (!Smhc || (aOff & 511) || aLen == 0 || aOff + aLen > KSlotBMax)
 		return KErrArgument;
 	CtlWrite(KStBad, 0, 0);					// not bootable until 'Z' has checked the whole image
-	UpReset(KSlotBSector + aOff / 512, aLen);
+	UpReset((UpBase = SlotTarget()) + aOff / 512, aLen);
 	return KErrNone;
 	}
 
@@ -2005,7 +2047,7 @@ extern "C" void __real__ZN4Kern7RestartEi(TInt aMode);
 extern "C" void __wrap__ZN4Kern7RestartEi(TInt aMode)
 	{
 	const TBool slotB = BootCtlState == KStTrying || BootCtlState == KStGood;
-	const TBool again = slotB && RestartDeliberate;
+	const TBool again = slotB && RestartDeliberate && !AbBootSlot;	// (an A/B card boots its active slot anyway)
 	ekseam_puts(again ? "[EKERN][power] restart -> slot B again\n"
 				: slotB ? "[EKERN][power] unplanned restart (fault) on slot B -> golden A\n" : "[EKERN][power] restart\n");
 	if (again)

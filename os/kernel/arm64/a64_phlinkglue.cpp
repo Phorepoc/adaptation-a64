@@ -38,8 +38,34 @@ static TBool CtlRead(TUint32* aCtl)
 	memcpy(aCtl, CtlBuf, 16);
 	return ETrue;
 	}
+// an A/B card ('PHAB', words 8..15; boot.cmd + the 32-bit a64_glue.cpp's CtlWrite): the writer targets the INACTIVE
+// slot; BAD = no trial, PENDING = arm that slot's trial with its len/sum; the 'PHSL' words stay. Dev cards: 'PHSL' only.
+extern "C" volatile TBool gA64SlotAOk;
+extern "C" const TUint KA64SlotASector;
+static TBool AbCardRead()
+	{
+	const TBool ab = A64SdSlotIo(KA64CtlSector, 1, CtlBuf, EFalse) && CtlBuf[0] == KCtlMagic && CtlBuf[8] == 0x42414850;
+	if (ab)
+		gA64SlotAOk = ETrue;
+	return ab;
+	}
+static TUint32 AbInactive() { return CtlBuf[9] == 0x42 ? 0x41 : 0x42; }	// (CtlBuf as AbCardRead left it)
+static TUint SlotTarget()
+	{
+	return (AbCardRead() && AbInactive() == 0x41) ? KA64SlotASector : KA64SlotBSector;
+	}
 static TBool CtlWrite(TUint32 aState, TUint32 aLen, TUint32 aSum)
 	{
+	if (AbCardRead())
+		{
+		const TUint32 slot = AbInactive();
+		const TUint w = slot == 0x41 ? 12 : 14;
+		if (aState == KStPending)
+			{ CtlBuf[w] = aLen; CtlBuf[w + 1] = aSum; CtlBuf[10] = slot; CtlBuf[11] = 1; }
+		else
+			{ CtlBuf[10] = 0; CtlBuf[11] = 0; }
+		return A64SdSlotIo(KA64CtlSector, 1, CtlBuf, ETrue);
+		}
 	memclr(CtlBuf, sizeof(CtlBuf));
 	CtlBuf[0] = KCtlMagic; CtlBuf[1] = aState; CtlBuf[2] = aLen; CtlBuf[3] = aSum;
 	return A64SdSlotIo(KA64CtlSector, 1, CtlBuf, ETrue);
@@ -83,6 +109,8 @@ extern "C" void A64AbCommit()
 extern "C" void Arm64BoardRestartDeliberate()
 	{
 	TUint32 c[4];
+	if (AbBootSlot)
+		return;				// an A/B card boots its active slot anyway: nothing to re-arm
 	if (CtlRead(c) && c[0] == KCtlMagic && c[2] != 0 && (c[1] == KStTrying || c[1] == KStGood))
 		{
 		const TBool ok = CtlWrite(KStPending, c[2], c[3]);
@@ -94,6 +122,13 @@ extern "C" void Arm64BoardRestartDeliberate()
 extern "C" TInt A64SlotRearm()
 	{
 	TUint32 c[4];
+	if (AbCardRead())
+		{	// an A/B card: arm the inactive slot again with ITS length + sum
+		const TUint w = AbInactive() == 0x41 ? 12 : 14;
+		if (CtlBuf[w] == 0)
+			return KErrNotFound;
+		return CtlWrite(KStPending, CtlBuf[w], CtlBuf[w + 1]) ? KErrNone : KErrGeneral;
+		}
 	if (!CtlRead(c) || c[0] != KCtlMagic || c[2] == 0)
 		return KErrNotFound;
 	return CtlWrite(KStPending, c[2], c[3]) ? KErrNone : KErrGeneral;
@@ -103,6 +138,7 @@ const TUint KUpRun = 128;					// sectors per SD write (64 KB) = the delta block 
 const TUint KUpBytes = KUpRun * 512;
 static TUint32 UpBuf[KUpRun * 128];
 static TUint UpFill, UpLen, UpDone, UpSum, UpNext;
+static TUint UpBase = 0x220000;				// the slot being written (SlotTarget at the upload's start)
 static TBool UpOk;
 static TUint32 UpStartTick, UpWriteTicks;
 
@@ -136,7 +172,7 @@ extern "C" TInt A64SlotUploadBegin(TUint aLen, TUint aSum)
 	{
 	if (aLen == 0 || aLen > SlotBMax())
 		return KErrArgument;
-	UpReset(KA64SlotBSector, aLen);
+	UpReset(UpBase = SlotTarget(), aLen);
 	UpSum = aSum;
 	UpWriteTicks = 0;
 	UpStartTick = NKern::TickCount();
@@ -167,7 +203,7 @@ extern "C" TInt A64SlotUploadEnd(TUint* aSum)
 	if (!UpOk)
 		return KErrCorrupt;
 	TUint32 sum = 0;
-	for (TUint sec = KA64SlotBSector; sec < UpNext; sec += KUpRun)
+	for (TUint sec = UpBase; sec < UpNext; sec += KUpRun)
 		{
 		const TUint n = UpNext - sec < KUpRun ? UpNext - sec : KUpRun;
 		if (!A64SdSlotIo(sec, n, UpBuf, EFalse))
@@ -196,11 +232,12 @@ extern "C" TInt A64SlotHashBlocks(TUint aLen, TUint32* aOut, TInt aMax)
 	if (aLen == 0 || aLen > SlotBMax())
 		return KErrArgument;
 	const TUint sectors = (aLen + 511) / 512;
+	const TUint base = SlotTarget();
 	TInt n = 0;
 	for (TUint s = 0; s < sectors && n < aMax; s += KUpRun)
 		{
 		const TUint c = sectors - s < KUpRun ? sectors - s : KUpRun;
-		if (!A64SdSlotIo(KA64SlotBSector + s, c, UpBuf, EFalse))
+		if (!A64SdSlotIo(base + s, c, UpBuf, EFalse))
 			return KErrCorrupt;
 		aOut[n++] = BlockHash(UpBuf, c * 128);
 		}
@@ -213,7 +250,7 @@ extern "C" TInt A64SlotPatchBegin(TUint aOff, TUint aLen)
 		return KErrArgument;
 	if (!CtlWrite(KStBad, 0, 0))				// not bootable until 'Z' has checked the whole image
 		return KErrCorrupt;
-	UpReset(KA64SlotBSector + aOff / 512, aLen);
+	UpReset((UpBase = SlotTarget()) + aOff / 512, aLen);
 	return KErrNone;
 	}
 
