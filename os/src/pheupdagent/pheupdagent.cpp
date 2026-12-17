@@ -14,6 +14,7 @@
 #include <e32debug.h>
 #include <f32file.h>
 #include <s32file.h>
+#include <ezgzip.h>
 #include "pheota_api.h"
 
 _LIT(KFotaDir, "c:\\private\\102072C4\\");				// fotaserver's private folder (UID 0x102072C4)
@@ -21,6 +22,7 @@ _LIT(KUpdateReq, "c:\\private\\102072C4\\update.req");	// fotaupdate.h KUpdateRe
 _LIT(KUpdateResp, "c:\\private\\102072C4\\update.resp");
 _LIT(KNote, "c:\\private\\E7015760\\armed.slot");		// this agent's own note: the slot it armed
 _LIT(KNoteDir, "c:\\private\\E7015760\\");
+_LIT(KUnpacked, "c:\\private\\E7015760\\update.img");		// a gzipped package, unpacked (deleted once written)
 
 // fotaUpdateAgentComms.h InstallationResult
 enum { UPD_OK = 0, UPD_INSTALL_REQUEST_IS_INVALID = 1, UPD_UPDATE_PACKAGE_IS_ABSENT = 2,
@@ -73,6 +75,15 @@ static TInt ReadRequestL(RFs& aFs, TFileName& aPackage)
 	return KErrNone;
 	}
 
+static void GunzipL(RFs& aFs, const TDesC& aGz, RFile& aOut)
+	{
+	CEZGZipToFile* gz = CEZGZipToFile::NewLC(aFs, aGz, aOut);
+	while (gz->InflateL())
+		{
+		}
+	CleanupStack::PopAndDestroy(gz);
+	}
+
 static TInt ApplyL(RFs& aFs)
 	{
 	TFileName pkg;
@@ -84,6 +95,27 @@ static TInt ApplyL(RFs& aFs)
 		return err;
 		}
 	Log(_L("package %S"), &pkg);
+	// a release's update asset is gzipped (the board's -update.img.gz): unpack it next to this agent's note
+	if (pkg.Right(3).CompareF(_L(".gz")) == 0)
+		{
+		aFs.MkDirAll(KNoteDir);
+		RFile raw;
+		err = raw.Replace(aFs, KUnpacked, EFileWrite);
+		if (err == KErrNone)
+			{
+			CleanupClosePushL(raw);
+			TRAP(err, GunzipL(aFs, pkg, raw));
+			CleanupStack::PopAndDestroy(&raw);
+			}
+		if (err != KErrNone)
+			{
+			Log(_L("unpacking failed %d"), err);
+			aFs.Delete(KUnpacked);
+			WriteResultL(aFs, UPD_UPDATE_PACKAGE_IS_CORRUPTED, _L8("the update package could not be unpacked"));
+			return err;
+			}
+		pkg = KUnpacked;
+		}
 	RFile f;
 	err = f.Open(aFs, pkg, EFileRead | EFileShareReadersOnly);
 	if (err != KErrNone)
@@ -129,6 +161,7 @@ static TInt ApplyL(RFs& aFs)
 	if (err == KErrNone)
 		err = ota.End(back);
 	CleanupStack::PopAndDestroy(3, &f);
+	aFs.Delete(KUnpacked);					// (only there for a gzipped package)
 	if (err != KErrNone)
 		{
 		Log(_L("write failed %d (sum back %08x)"), err, back);

@@ -14,4 +14,4 @@ OS_LAYER_SYSTEMINCLUDE
 USERINCLUDE		../phorepoc-arm/a64/specific
 SOURCEPATH		.
 SOURCE			pheupdagent.cpp
-LIBRARY			euser.lib efsrv.lib estor.lib
+LIBRARY			euser.lib efsrv.lib estor.lib ezlib.lib
