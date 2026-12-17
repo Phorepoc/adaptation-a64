@@ -83,13 +83,54 @@ static TInt DemoChannel = 1;
 static NTimer* PollTimer;
 static NTimer* HopTimer;
 static TInt PollCount;
+// the card interrupt (a64sdio.cpp A64SdioIrqAttach): the ISR queues IrqDfcObj; the handler runs here on the WLAN
+// thread, then the host side is unmasked again. With it attached the timer only backs it up (200 ms); without it
+// (attach failed) the 10 ms poll stays -- a 10 ms timer kept CPU 0 from ever suppressing its tick (arm64 b5109).
+extern "C" TInt A64SdioIrqAttach(void (*aCb)());
+extern "C" void A64SdioIrqUnmask();
+static TDfc* IrqDfcObj;
+static TBool IrqAttached;
+static TUint32 IrqCount, IrqBurst, IrqThrottled;
+static void SdioIrqCb() { IrqDfcObj->Add(); }		// ISR context
+// activity window: the card interrupt latches once per event, while a scan or a transfer is a burst; polling stays at
+// 10 ms for 500 ms after the last interrupt (b5117 with the interrupt alone: a scan saw 6 beacons / 5 BSSes where the
+// 10 ms poll saw 32 / 20), and only a quiet chip drops to the 200 ms backup poll
+static TUint32 FastUntil;
+static TBool PollIsSlow;
+static void IrqDfc(TAny*)
+	{
+	++IrqCount;
+	FastUntil = NKern::TickCount() + NKern::TimerTicks(500);
+	if (PollIsSlow && PollTimer)
+		{
+		PollTimer->Cancel();
+		PollIsSlow = EFalse;
+		PollTimer->OneShot(NKern::TimerTicks(10));
+		}
+	a64wlan_irq_poll();
+	// storm guard: a line that stays asserted (the core not up yet, or a status that does not clear) would loop
+	// ISR -> DFC -> unmask on the WLAN thread; past 100 per 200 ms it stays masked until the backup poll
+	if (++IrqBurst < 100)
+		A64SdioIrqUnmask();
+	else
+		++IrqThrottled;
+	}
 static void PollDfc(TAny*)
 	{
 	a64wlan_irq_poll();
 #ifdef A64_WLAN_TEST
 	if (++PollCount % 500 == 0) a64wlan_demo_report();			// every 5 s
 #endif
-	PollTimer->OneShot(NKern::TimerTicks(10));
+	if (IrqAttached)
+		{
+		if (++PollCount % 150 == 0)									// every 30 s: is the interrupt really coming?
+			{ ekseam_puts("[wlan] card interrupts so far "); ekseam_puthex(IrqCount);
+			  ekseam_puts("[wlan]   throttled "); ekseam_puthex(IrqThrottled); }
+		IrqBurst = 0;
+		A64SdioIrqUnmask();
+		}
+	PollIsSlow = IrqAttached && (TInt)(NKern::TickCount() - FastUntil) >= 0;
+	PollTimer->OneShot(NKern::TimerTicks(PollIsSlow ? 200 : 10));
 	}
 static void HopDfc(TAny*)
 	{
@@ -137,6 +178,10 @@ static void StartDfc(TAny*)
 		return;
 	// the polled SDIO interrupt runs from here on (a no-op until the core is up: the PDD's Initialize, or the demo)
 	PollTimer = new NTimer(PollDfc, 0, WlanDfcQ, 3);
+#ifndef A64_WLAN_POLL_ONLY
+	IrqDfcObj = new TDfc(IrqDfc, 0, WlanDfcQ, 3);
+	IrqAttached = IrqDfcObj && A64SdioIrqAttach(SdioIrqCb) >= 0;
+#endif
 	if (PollTimer) PollTimer->OneShot(NKern::TimerTicks(10));
 #ifdef A64_WLAN_TEST
 	r = a64wlan_core_up();

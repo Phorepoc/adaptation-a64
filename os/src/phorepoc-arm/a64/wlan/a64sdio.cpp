@@ -802,5 +802,48 @@ extern "C" void shim_sdio_writeb(unsigned aAddr, TUint8 aValue, int* aErr)
 	}
 extern "C" int shim_sdio_read_incr(unsigned aAddr, void* aDst, unsigned aCount)		{ return Cmd53Xfer(EFalse, aAddr, (TUint8*)aDst, aCount); }
 extern "C" int shim_sdio_write_incr(unsigned aAddr, const void* aSrc, unsigned aCount)	{ return Cmd53Xfer(ETrue, aAddr, (TUint8*)aSrc, aCount); }
-extern "C" int shim_sdio_claim_irq(void) { return 0; }		// polled from a64wlan.cpp
-extern "C" int shim_sdio_release_irq(void) { return 0; }
+// THE CARD INTERRUPT (2026-12-17; sunxi-mmc.c sunxi_mmc_enable_sdio_irq / sunxi_mmc_irq, Linux sdio_claim_irq):
+// claim = the card's CCCR interrupt enables (master + function 1); the host side = SMHC1's IMASK bit 16 and its GIC line
+// (SPI 61). The ISR masks bit 16, clears it and hands over (a64wlan.cpp queues the rtw88 handler on the WLAN thread);
+// A64SdioIrqUnmask re-enables it after the handler cleared the chip's HISR (a level interrupt: still pending = fires
+// again). Until A64SdioIrqAttach runs, IMASK stays 0 and the WLAN thread polls as before.
+static const TInt KIntSmhc1 = 32 + 61;
+static void (*SdioIrqCb)();
+static void SdioIsr(TAny*)
+	{
+	S(KImask) = S(KImask) & ~KRintSdio;
+	S(KRintr) = KRintSdio;
+	if (SdioIrqCb)
+		SdioIrqCb();
+	}
+extern "C" void A64SdioIrqUnmask()
+	{
+	S(KRintr) = KRintSdio;
+	S(KImask) = S(KImask) | KRintSdio;
+	}
+extern "C" TInt A64SdioIrqAttach(void (*aCb)())
+	{
+	SdioIrqCb = aCb;
+	TInt r = Interrupt::Bind(KIntSmhc1, SdioIsr, 0);
+	if (r >= 0)
+		r = Interrupt::Enable(KIntSmhc1);
+	Say("[sdio] card interrupt (GIC 93) attach r=", (TUint32)r); ekseam_puts(KNl);
+	if (r >= 0)
+		{
+		S(KGctl) = S(KGctl) | (1u << 4);	// INT_ENABLE: the controller's global interrupt output (sunxi-mmc
+		A64SdioIrqUnmask();					// sunxi_mmc_init_host); our U-Boot-style init polls and left it off
+		}
+	Say("[sdio]   gctl=", S(KGctl)); Say("[sdio]   rint=", S(KRintr));
+	return r;
+	}
+extern "C" int shim_sdio_claim_irq(void)
+	{
+	const TInt r = Cmd52(0, KCccrIntEnable, ETrue, 0x03, ETrue);	// IENM (master) + IEN1 (function 1)
+	Say("[sdio] CCCR interrupt enable (master + F1) r=", (TUint32)r); ekseam_puts(KNl);
+	return 0;
+	}
+extern "C" int shim_sdio_release_irq(void)
+	{
+	Cmd52(0, KCccrIntEnable, ETrue, 0, ETrue);
+	return 0;
+	}
