@@ -88,21 +88,55 @@ inline TUint64 CntPct()
 	asm volatile("isb; mrrc p15, 0, %0, %1, c14" : "=r"(lo), "=r"(hi) : : "memory");
 	return ((TUint64)hi << 32) | lo;
 	}
+// The tick's timer: the PHYSICAL one when interrupts.cia is built for SMP, else the VIRTUAL one (syborg.h
+// EIntTickTimer). The phone's 32-bit kernel ticks on the VIRTUAL timer (boot 5091: CPU 0 CNTP_CTL=2, CNTV_CTL=1), so
+// moving the physical compare never found an enabled timer (0 suppressed ticks, every round a miss). A64IdleStart
+// picks the one that is enabled on CPU 0; the accessors below follow it.
+static TBool TickVirt;
+static TUint32 DiagPCtl, DiagVCtl, DiagVOff;
+static TInt32 DiagPAhead, DiagVAhead;
 inline TUint64 CntpCval()
 	{
 	TUint32 lo, hi;
-	asm volatile("mrrc p15, 2, %0, %1, c14" : "=r"(lo), "=r"(hi));
+	if (TickVirt)
+		asm volatile("mrrc p15, 3, %0, %1, c14" : "=r"(lo), "=r"(hi));
+	else
+		asm volatile("mrrc p15, 2, %0, %1, c14" : "=r"(lo), "=r"(hi));
 	return ((TUint64)hi << 32) | lo;
 	}
 inline void SetCntpCval(TUint64 aV)
 	{
-	asm volatile("mcrr p15, 2, %0, %1, c14\n\tisb" : : "r"((TUint32)aV), "r"((TUint32)(aV >> 32)) : "memory");
+	if (TickVirt)
+		asm volatile("mcrr p15, 3, %0, %1, c14\n\tisb" : : "r"((TUint32)aV), "r"((TUint32)(aV >> 32)) : "memory");
+	else
+		asm volatile("mcrr p15, 2, %0, %1, c14\n\tisb" : : "r"((TUint32)aV), "r"((TUint32)(aV >> 32)) : "memory");
 	}
-inline TUint32 CntpCtl()
+inline TUint32 CntpCtlPhys()
 	{
 	TUint32 v;
 	asm volatile("mrc p15, 0, %0, c14, c2, 1" : "=r"(v));
 	return v;
+	}
+inline TUint32 CntvCtl()
+	{
+	TUint32 v;
+	asm volatile("mrc p15, 0, %0, c14, c3, 1" : "=r"(v));
+	return v;
+	}
+inline TUint32 CntpCtl()
+	{
+	return TickVirt ? CntvCtl() : CntpCtlPhys();
+	}
+// the tick timer's own counter: a virtual compare value counts on CNTVCT (= CNTPCT - CNTVOFF), not CNTPCT (boot 5093:
+// read against CNTPCT, every deadline looked ~89 s ahead, so no tick boundary ever passed)
+inline TUint64 CntTickNow()
+	{
+	TUint32 lo, hi;
+	if (TickVirt)
+		asm volatile("isb; mrrc p15, 1, %0, %1, c14" : "=r"(lo), "=r"(hi) : : "memory");
+	else
+		asm volatile("isb; mrrc p15, 0, %0, %1, c14" : "=r"(lo), "=r"(hi) : : "memory");
+	return ((TUint64)hi << 32) | lo;
 	}
 
 const TUint32 KPsciCpuOff = 0x84000002u, KPsciCpuOn = 0x84000003u, KPsciAffinityInfo = 0x84000004u;
@@ -218,6 +252,10 @@ TBool ItsOn;							// CPU 0 moved CVAL for this sleep
 TInt ItsN;
 TUint64 ItsT0;
 TUint32 ItsSleeps, ItsSkipped, ItsLate;
+TUint32 ItsRounds, ItsNear, ItsCvalMiss, ItsMissCtl;
+TInt32 ItsMissAhead;
+TUint32 ItsMissCpu, ItsMissVCtl;
+TUint32 ItsEarly, ItsEarlyBy, ItsWakeIrq;		// sleeps woken before the first skipped tick: count, last margin, pending irq		// global-idle rounds; of them a timer under KMinIdleTicks away; tick compare unusable
 
 const TInt KMinIdleTicks = 2;
 const TInt KMaxIdleTicks = 2000;		// at most 2 s per sleep
@@ -250,6 +288,9 @@ TBool DA64IdleHandler::GetLowPowerMode(TInt aIdleTime, TInt& aLowPowerMode)
 	ItsTicks = 0;
 #else
 	ItsTicks = aIdleTime < KMinIdleTicks ? 0 : (aIdleTime > KMaxIdleTicks ? KMaxIdleTicks : aIdleTime);
+	++ItsRounds;
+	if (aIdleTime < KMinIdleTicks)
+		++ItsNear;
 #endif
 	return ETrue;			// always wait (a nearby tick wakes us in <= 1 ms); EFalse would spin the idle loop
 	}
@@ -259,14 +300,34 @@ TBool DA64IdleHandler::EnterLowPowerMode(TInt /*aMode*/, TInt aCpuMask, TBool /*
 	// every engaged core gets here after the sync point; CPU 0 (the tick's owner) moves its own tick first
 	if ((aCpuMask & 1) && ItsTicks > 0)
 		{
+		TickVirt = !(CntpCtlPhys() & 1);	// CPU 0's own registers: which generic timer carries the tick
+		{	// both timers as CPU 0 sees them (diagnostic)
+		TUint32 lo, hi;
+		TUint64 pc, pv, vc, vv;
+		asm volatile("isb; mrrc p15, 0, %0, %1, c14" : "=r"(lo), "=r"(hi)); pc = ((TUint64)hi << 32) | lo;
+		asm volatile("mrrc p15, 2, %0, %1, c14" : "=r"(lo), "=r"(hi)); pv = ((TUint64)hi << 32) | lo;
+		asm volatile("isb; mrrc p15, 1, %0, %1, c14" : "=r"(lo), "=r"(hi)); vc = ((TUint64)hi << 32) | lo;
+		asm volatile("mrrc p15, 3, %0, %1, c14" : "=r"(lo), "=r"(hi)); vv = ((TUint64)hi << 32) | lo;
+		DiagPCtl = CntpCtlPhys(); DiagVCtl = CntvCtl();
+		DiagPAhead = (TInt32)(TInt64)(pv - pc); DiagVAhead = (TInt32)(TInt64)(vv - vc);
+		DiagVOff = (TUint32)(pc - vc);
+		}
 		const TUint64 t0 = CntpCval();		// the next tick's deadline (interrupts.cia re-arms CVAL += reload each tick)
-		const TUint64 now = CntPct();
+		const TUint64 now = CntTickNow();
 		if ((CntpCtl() & 3) == 1 && t0 > now + KTooCloseToTick)
 			{
 			ItsN = ItsTicks;
 			ItsT0 = t0;
 			SetCntpCval(t0 + (TUint64)ItsN * TheTickReload);
 			ItsOn = ETrue;
+			}
+		else
+			{
+			++ItsCvalMiss;
+			ItsMissCtl = CntpCtl();
+			ItsMissAhead = (TInt32)(TInt64)(t0 - now);		// counter ticks to the deadline (negative = behind)
+			ItsMissCpu = (TUint32)NKern::CurrentCpu() | ((TUint32)aCpuMask << 8);
+			asm volatile("mrc p15, 0, %0, c14, c3, 1" : "=r"(ItsMissVCtl));	// CNTV_CTL
 			}
 		}
 	TIdleSupport::DoWFI();
@@ -279,12 +340,18 @@ void DA64IdleHandler::PostWakeup(TInt aCpuMask, TBool /*aLastCpu*/)
 	if ((aCpuMask & 1) && ItsOn)
 		{
 		ItsOn = EFalse;
-		const TUint64 now = CntPct();
+		const TUint64 now = CntTickNow();
 		TInt s = 0;
 		if (now >= ItsT0)
 			{
 			const TUint64 q = (now - ItsT0) / TheTickReload + 1;		// tick boundaries passed since T0
 			s = q > (TUint64)ItsN ? ItsN : (TInt)q;
+			}
+		if (s == 0)
+			{
+			++ItsEarly;
+			ItsEarlyBy = (TUint32)(ItsT0 - now);								// counter ticks before T0
+			ItsWakeIrq = ((volatile TUint32*)KHwBaseGicCpu)[0x18 / 4] & 0x3FF;	// GICC_HPPIR: what is pending
 			}
 		SetCntpCval(ItsT0 + (TUint64)s * TheTickReload);			// back on the 1 ms phase
 		if (s > 0)
@@ -666,6 +733,16 @@ extern "C" TInt A64IdleStart()
 // the 30 s line (a64_cpufreq.cpp governor summary)
 extern "C" void A64IdleReport()
 	{
+	ekseam_puts("[EKERN][power] idle: rounds="); ekseam_puthex(ItsRounds); ekseam_puts(" near-timer="); ekseam_puthex(ItsNear);
+	ekseam_puts(" cval-miss="); ekseam_puthex(ItsCvalMiss);
+	ekseam_puts(" last miss ctl="); ekseam_puthex(ItsMissCtl); ekseam_puts(" ahead="); ekseam_puthex((TUint32)ItsMissAhead);
+	ekseam_puts(" cpu|mask<<8="); ekseam_puthex(ItsMissCpu); ekseam_puts(" vctl="); ekseam_puthex(ItsMissVCtl);
+	ekseam_puts(" early="); ekseam_puthex(ItsEarly); ekseam_puts(" early-by="); ekseam_puthex(ItsEarlyBy);
+	ekseam_puts(" wake-irq="); ekseam_puthex(ItsWakeIrq);
+	ekseam_puts(" P ctl="); ekseam_puthex(DiagPCtl); ekseam_puts(" P ahead="); ekseam_puthex((TUint32)DiagPAhead);
+	ekseam_puts(" V ctl="); ekseam_puthex(DiagVCtl); ekseam_puts(" V ahead="); ekseam_puthex((TUint32)DiagVAhead);
+	ekseam_puts(" voff="); ekseam_puthex(DiagVOff);
+	ekseam_puts("\n");
 	ekseam_puts("[EKERN][power] idle: its sleeps="); ekseam_puthex(ItsSleeps);
 	ekseam_puts(" ticks skipped="); ekseam_puthex(ItsSkipped);
 	ekseam_puts(" retires="); ekseam_puthex((unsigned)RetireCount);

@@ -29,6 +29,7 @@ extern "C" TInt A64SlotUploadBegin(TUint aLen, TUint aSum);
 extern "C" TInt A64SlotUploadData(const TUint8* aData, TInt aLen);
 extern "C" TInt A64SlotUploadEnd(TUint* aSum);
 extern "C" void A64UsbLinkUp();
+extern "C" void A64UsbccVbus(TBool aPresent);	// a64_usbcc.cpp: the VBUS-change path (off the bus, core reset, reconnect)
 
 // Bus epoch (2026-11-19): the USB PIL cancels a request on an endpoint teardown (bus reset, disconnect, interface teardown) and
 // the cancelled request's callback is NEVER run ("the callback function won't be executed", ps_usbc.cpp CancelWriteBuffer) -- so
@@ -203,6 +204,8 @@ private:
 	TUint8 iRxBuf[512] __attribute__((aligned(4)));			// one bulk OUT packet: 64 B at full speed, 512 B at high speed
 	TUsbcPacketArray iRxIndex[2], iRxSize[2];
 	TBool iTxBusy, iRxBusy;
+	TUint iTxDone;						// IN transfers completed (TxDfc)
+	TUint iTxDoneSeen, iTxStuckPolls;	// PollDfcFn: polls with an IN transfer armed and none completed since
 	TInt iSeenEpoch;
 	TBool iBusUp;						// the last Kick found the device Configured
 	TUint iSent;
@@ -234,7 +237,7 @@ private:
 
 DPhLink::DPhLink()
 	: iUpState(EUpIdle), iCmd(0), iUpHdrFill(0), iUpLen(0), iUpLeft(0), iUpOk(EFalse), iUpPatch(EFalse), iUpOff(0), iFsOp(0), iFsLen(0), iFsFill(0), iFsOver(EFalse), iFsDfc(FsDfcFn, this, 1), iDeltaTotal(0), iDeltaDone(0), iCtrl(NULL), iThread(NULL), iEp0Read(NULL), iEp0Write(NULL), iTx(NULL), iRx(NULL), iEp0ExpectData(EFalse),
-	  iTxBusy(EFalse), iRxBusy(EFalse), iSeenEpoch(0), iBusUp(EFalse), iSent(0), iTxLen(0), iPollTimer(PollTimerFn, this),
+	  iTxBusy(EFalse), iRxBusy(EFalse), iTxDone(0), iTxDoneSeen(0), iTxStuckPolls(0), iSeenEpoch(0), iBusUp(EFalse), iSent(0), iTxLen(0), iPollTimer(PollTimerFn, this),
 	  iPollDfc(PollDfcFn, this, 1), iTxIsLog(EFalse), iShotStage(0), iShotId(0), iShotW(0), iShotH(0), iShotRow(0),
 	  iShotNextStage(0), iShotNextRow(0), iShotPix(NULL), iShotPanel(NULL), iLive(EFalse), iLiveKey(EFalse), iLiveWhich(0), iLiveNtx(0), iLiveTiles(0), iLiveBandTy(-1), iLiveLo(0), iLiveHi(0), iLiveSentTiles(0), iFrameSeq(0), iTxIsBlob(EFalse), iBlobStage(0), iBlobNextStage(0), iBlobLen(0), iBlobOff(0), iBlobNextOff(0), iBlobKind(0)
 	{
@@ -466,6 +469,7 @@ void DPhLink::TxDfc(TAny* aPtr)
 	{
 	DPhLink* self = static_cast<DPhLink*>(aPtr);
 	self->iTxBusy = EFalse;
+	++self->iTxDone;
 	if (self->iTx->iError == KErrNone)
 		{
 		if (self->iTxIsLog)
@@ -1200,6 +1204,24 @@ void DPhLink::PollDfcFn(TAny* aPtr)
 	{
 	DPhLink* self = static_cast<DPhLink*>(aPtr);
 	self->Kick();
+	// The host side can drop the device while the phone stays Configured: no bus reset, no VBUS change, the IN request
+	// never completes, and Windows lists no device until the cable is replugged (2026-12-18 b5172, 24 min silent). After
+	// 2 minutes with an IN transfer armed and none completed, go through the same re-enumeration a VBUS return does.
+	// (A host with the port closed does not read either: then this repeats every 2 minutes, harmlessly.)
+	if (self->iTxBusy && self->iBusUp && self->iTxDone == self->iTxDoneSeen)
+		{
+		if (++self->iTxStuckPolls >= 2400)		// 2400 x 50 ms
+			{
+			self->iTxStuckPolls = 0;
+			PTr("phlink: no IN transfer completed for 120 s while configured: re-enumerating\n");
+			A64UsbccVbus(ETrue);
+			}
+		}
+	else
+		{
+		self->iTxStuckPolls = 0;
+		self->iTxDoneSeen = self->iTxDone;
+		}
 	self->iPollTimer.OneShot(NKern::TimerTicks(50));
 	}
 

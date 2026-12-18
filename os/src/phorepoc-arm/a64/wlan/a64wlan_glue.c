@@ -788,12 +788,14 @@ int a64wlan_set_ps(int aOn)
 	hw = a64_rtwdev->hw;
 	if (aOn && !(a64_vif->cfg.assoc && a64_vif->cfg.aid && a64_powered()))
 		aOn = 0;
-	if (a64_vif->cfg.ps != (aOn != 0)) {
-		a64_vif->cfg.ps = aOn != 0;
+	/* DIAGNOSTIC (download-stall test): the chip never enters LPS (cfg.ps stays off), but the UMAC's mode is echoed
+	 * back as granted -- a refused mode makes it re-issue SetPsMode forever (boot 255) */
+	if (a64_vif->cfg.ps) {
+		a64_vif->cfg.ps = false;
 		rtw_ops.bss_info_changed(hw, a64_vif, &a64_vif->bss_conf, BSS_CHANGED_PS);	/* rtw_recalc_lps; off = leave LPS */
 	}
 	(void)rv;
-	return aOn ? (a64_rtwdev->ps_enabled ? 1 : 0) : 0;
+	return aOn ? 1 : 0;
 }
 
 /* WHA wlanWakeUpInterval (the UMAC's light/deep PS wake-up setting) -> the firmware's SET_PWR_MODE RLBM and awake
