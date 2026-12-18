@@ -58,13 +58,20 @@ static inline void BoardPrintLeave()
 extern "C" { volatile TUint64 gA64SdOwner; }
 // the block driver's traffic, kept on the crumb page (+ 0x100, survives the reset): 'SDTR', reads, writes, the last
 // transfer's direction / sector / count, the tick it started at, the tick it ended at
+static volatile u32 gA64SdIoCalls, gA64SdIoSectors, gA64SdIoMs;	// block-driver I/O since the last [mon] sd io line
 extern "C" void A64SdTraffic(TUint aWrite, TUint aSector, TUint aCount, TUint aDone)
 	{
 	volatile u32* c = (volatile u32*)(gCrumbVa + 0x100);
 	static TBool fresh;		// (this boot's counts: the area keeps the previous boot's)
 	if (!fresh) { fresh = TRUE; c[0] = 0x52544453; c[1] = c[2] = c[7] = 0; }
 	if (!aDone) { ++c[1 + (aWrite ? 1 : 0)]; c[3] = aWrite; c[4] = aSector; c[5] = aCount; c[6] = (u32)gTicks; }
-	else c[7] = (u32)gTicks;
+	else
+		{	// the 5 s monitor line (BoardTickLate, the 32-bit a64_glue.cpp format: the pre-push "SD idle" check)
+		c[7] = (u32)gTicks;
+		__atomic_add_fetch(&gA64SdIoCalls, 1, __ATOMIC_RELAXED);
+		__atomic_add_fetch(&gA64SdIoSectors, aCount, __ATOMIC_RELAXED);
+		__atomic_add_fetch(&gA64SdIoMs, c[7] - c[6], __ATOMIC_RELAXED);
+		}
 	__asm__ __volatile__("dsb sy; dc civac, %0; dsb sy" : : "r"(c) : "memory");
 	}
 // The final flush (every crash, fatal and reset path: aboot.cpp Die / Arm64CrashFlush / Arm64BoardFatal / exc_fatal,
@@ -223,6 +230,20 @@ static inline void BoardTickLate(u64 t)
 #ifdef A64_EARLY_FLUSH
 	if (t >= 5000) gTickRunning = TRUE;	// (the per-line flush also covers the first 5 s of kernel init)
 #endif
+	if (t % 5000 == 0)
+		{	// SD I/O over the last 5 s, the 32-bit monitor's line (PhoneLab + the pre-push idle check read it)
+		// (8 hex digits, as 32-bit prints them: "calls=0x00000000" must not prefix-match a non-zero 16-digit value)
+		const u32 v[3] = { __atomic_exchange_n(&gA64SdIoCalls, 0, __ATOMIC_RELAXED),
+			__atomic_exchange_n(&gA64SdIoSectors, 0, __ATOMIC_RELAXED), __atomic_exchange_n(&gA64SdIoMs, 0, __ATOMIC_RELAXED) };
+		static const char* const k[3] = { "[EKERN][mon] sd io: calls=", " sectors=", " ms=" };
+		char b[11]; b[0] = '0'; b[1] = 'x'; b[10] = 0;
+		for (int j = 0; j < 3; j++)
+			{
+			for (int i = 0; i < 8; i++) b[2 + i] = "0123456789abcdef"[(v[j] >> (28 - 4 * i)) & 15];
+			kputs(k[j]); kputs(b);
+			}
+		kputs("\n");
+		}
 	static const char* stop;			// why the trial ends; 0 = running
 	if (!stop)
 		{
