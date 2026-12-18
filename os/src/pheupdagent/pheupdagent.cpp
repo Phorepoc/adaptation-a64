@@ -23,6 +23,7 @@ _LIT(KUpdateResp, "c:\\private\\102072C4\\update.resp");
 _LIT(KNote, "c:\\private\\E7015760\\armed.slot");		// this agent's own note: the slot it armed
 _LIT(KNoteDir, "c:\\private\\E7015760\\");
 _LIT(KUnpacked, "c:\\private\\E7015760\\update.img");		// a gzipped package, unpacked (deleted once written)
+_LIT(KFotaDownloadFile, "c:\\system\\fota\\fotadownload.dd");	// fotaserver's download destination (fotadownload.h)
 
 // fotaUpdateAgentComms.h InstallationResult
 enum { UPD_OK = 0, UPD_INSTALL_REQUEST_IS_INVALID = 1, UPD_UPDATE_PACKAGE_IS_ABSENT = 2,
@@ -34,7 +35,9 @@ static void Log(TRefByValue<const TDesC> aFmt, ...)
 	VA_LIST l;
 	VA_START(l, aFmt);
 	b.AppendFormatList(aFmt, l);
-	RDebug::Print(_L("[pheupdagent] %S"), &b);
+	TBuf8<200> b8;
+	b8.Copy(b);
+	RDebug::Printf("[pheupdagent] %S", &b8);		// the 8-bit call: the 16-bit RDebug::Print never reaches the board's debug log
 	}
 
 static void WriteResultL(RFs& aFs, TUint32 aResult, const TDesC8& aMsg)
@@ -95,8 +98,27 @@ static TInt ApplyL(RFs& aFs)
 		return err;
 		}
 	Log(_L("package %S"), &pkg);
-	// a release's update asset is gzipped (the board's -update.img.gz): unpack it next to this agent's note
-	if (pkg.Right(3).CompareF(_L(".gz")) == 0)
+	// update.req names the package store's <id>.swupd; a package served as a plain file (a release asset) is in
+	// fotaserver's own download destination instead (CFotaDownload::CreateDownloadL's c:\system\fota\fotadownload.dd)
+	TEntry entry;
+	if (aFs.Entry(pkg, entry) != KErrNone && aFs.Entry(KFotaDownloadFile, entry) == KErrNone)
+		{
+		pkg = KFotaDownloadFile;
+		Log(_L("package from the download file %S (%d bytes)"), &pkg, entry.iSize);
+		}
+	// a release's update asset is gzipped (the board's -update.img.gz): unpack it next to this agent's note. Told by
+	// its magic (1f 8b), not the name: fotaserver's package store calls every package <id>.swupd
+	TBool gzip = EFalse;
+		{
+		RFile g;
+		if (g.Open(aFs, pkg, EFileRead | EFileShareReadersOnly) == KErrNone)
+			{
+			TBuf8<2> magic;
+			gzip = g.Read(magic) == KErrNone && magic.Length() == 2 && magic[0] == 0x1F && magic[1] == 0x8B;
+			g.Close();
+			}
+		}
+	if (gzip)
 		{
 		aFs.MkDirAll(KNoteDir);
 		RFile raw;

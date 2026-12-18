@@ -763,7 +763,10 @@ extern "C" void A64AbInfo(TUint32* aOut5)
 	{
 	TUint32 s[128];
 	const TBool ab = Smhc && AbCard(s);
-	aOut5[0] = ab; aOut5[1] = ab ? s[9] : 0; aOut5[2] = ab ? s[10] : 0; aOut5[3] = ab ? s[11] : 0;
+	// a dev card has no A/B record: "active" = the slot this kernel runs (a one-shot or good slot B boot = 'B'), so the
+	// update agent's result step can tell whether the trial it armed is the system that came up
+	const TUint32 running = (BootCtlState == KStTrying || BootCtlState == KStGood) ? 0x42 : 0x41;
+	aOut5[0] = ab; aOut5[1] = ab ? s[9] : running; aOut5[2] = ab ? s[10] : 0; aOut5[3] = ab ? s[11] : 0;
 	aOut5[4] = 1024u << 20;		// KSlotBMax (below): both slots are 1 GiB
 	}
 static TBool CtlWrite(TUint32 aState, TUint32 aLen, TUint32 aSum)

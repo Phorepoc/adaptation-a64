@@ -671,7 +671,9 @@ extern "C" void __wrap__ZN11ExecHandler10DebugPrintEPvi(void* aDes, int aMode)
 			// "nimble[n]" log) and the Pebble app: whether the chip does LE, the scan, the pairing -- a few lines per scan
 			"pheble", "nimble[", "phepebble", "[phepebble]",
 			// (2026-11-19) a board's mobile-data test: its [phedata] result lines (about 15 per run)
-			"[phedata]" };
+			"[phedata]",
+			// (2026-12-17) OTA: the update trigger and the update agent (core pheupdcheck, pheupdagent: a few lines per update)
+			"[pheupd" };
 		for (unsigned i = 0; i < sizeof(KPass) / sizeof(KPass[0]); ++i)
 			{
 			const char* p = KPass[i];
