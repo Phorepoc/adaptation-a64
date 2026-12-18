@@ -9,7 +9,6 @@
 #include "debug.h"
 #include "fw.h"
 
-unsigned a64_rx_in_lps;	/* DIAG (LPS download stall) */
 void rtw_rx_stats(struct rtw_dev *rtwdev, struct ieee80211_vif *vif,
 		  struct sk_buff *skb)
 {
@@ -25,8 +24,6 @@ void rtw_rx_stats(struct rtw_dev *rtwdev, struct ieee80211_vif *vif,
 	    !is_multicast_ether_addr(hdr->addr1)) {
 		rtwdev->stats.rx_unicast += skb->len;
 		rtwdev->stats.rx_cnt++;
-		if (test_bit(RTW_FLAG_LEISURE_PS, rtwdev->flags))
-			a64_rx_in_lps++;	/* DIAG (LPS download stall) */
 		if (vif) {
 			rtwvif = (struct rtw_vif *)vif->drv_priv;
 			rtwvif->stats.rx_unicast += skb->len;

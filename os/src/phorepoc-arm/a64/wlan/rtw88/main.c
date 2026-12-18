@@ -256,20 +256,6 @@ static void rtw_watch_dog_work(struct work_struct *work)
 
 	tx_unicast_mbps = stats->tx_unicast >> RTW_TP_SHIFT;
 	rx_unicast_mbps = stats->rx_unicast >> RTW_TP_SHIFT;
-	{	/* DIAG (LPS download stall): the 2 s window behind each LPS decision, bounded */
-		extern void shim_log(const char *fmt, ...);
-		extern unsigned a64_rx_in_lps;
-		static unsigned n;
-		static bool was_busy;
-		bool lps = test_bit(RTW_FLAG_LEISURE_PS, rtwdev->flags);
-		if (n < 400 && (ps_active != was_busy || (lps && stats->rx_cnt))) {
-			n++;
-			shim_log("[lpsdiag] wd %u: lps %d tx %u rx %u (rx while dozing %u) rxB %u\n", rtwdev->watch_dog_cnt, lps,
-				 stats->tx_cnt, stats->rx_cnt, a64_rx_in_lps, stats->rx_unicast);
-		}
-		was_busy = ps_active;
-		a64_rx_in_lps = 0;
-	}
 
 	ewma_tp_add(&stats->tx_ewma_tp, tx_unicast_mbps);
 	ewma_tp_add(&stats->rx_ewma_tp, rx_unicast_mbps);
