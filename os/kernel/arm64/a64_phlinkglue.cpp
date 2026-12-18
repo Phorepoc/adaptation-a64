@@ -89,11 +89,20 @@ static void AbBootInfo()
 	if (CtlBuf[11] == 3)
 		Kern::Printf("[EKERN][ab] the last update's trial boot FAILED: still on the active slot");
 	}
+// an A/B (production) card: its slots are the phone's system, not a bench run -- the trial watchdog's max time
+// (a64_aboot.h BoardTickLate) does not apply; a trial that never brings the UI up still ends by the UI boot guard
+extern "C" TBool A64AbCard()
+	{
+	return AbBootSlot != 0;
+	}
 // the OTA LDD's Info (a64/specific/pheota_ldd.cpp): {A/B card, active slot, trial slot, trial state, the largest image}
 extern "C" void A64AbInfo(TUint32* aOut5)
 	{
 	const TBool ab = AbRead();
-	aOut5[0] = ab; aOut5[1] = ab ? CtlBuf[9] : 0; aOut5[2] = ab ? CtlBuf[10] : 0; aOut5[3] = ab ? CtlBuf[11] : 0;
+	// a dev card has no A/B record: "active" = the slot this kernel runs (as the 32-bit a64_glue.cpp)
+	TUint32 c[4];
+	const TUint32 running = (CtlRead(c) && c[0] == KCtlMagic && (c[1] == KStTrying || c[1] == KStGood)) ? 0x42 : 0x41;
+	aOut5[0] = ab; aOut5[1] = ab ? CtlBuf[9] : running; aOut5[2] = ab ? CtlBuf[10] : 0; aOut5[3] = ab ? CtlBuf[11] : 0;
 	aOut5[4] = 1024u << 20;		// both slots are 1 GiB (as the 32-bit a64_glue.cpp)
 	}
 extern "C" void A64AbCommit()

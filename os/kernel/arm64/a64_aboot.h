@@ -214,6 +214,7 @@ static void A64FbDump(const char* aWhy, u64 t)
 static void BoardSafeReset();
 static const char* volatile gA64ForceStop;
 extern "C" volatile TUint32 gA64UiPings, gA64UiBootGuardS;	// a64_dispglue.cpp (the power HAL's guard functions)
+extern "C" TBool A64AbCard() __attribute__((weak));	// a64_phlinkglue.cpp (A64_USB=1): an A/B card (no bench max time)
 #ifndef A64_LIVE_GUARD_S
 #define A64_LIVE_GUARD_S 60
 #endif
@@ -225,7 +226,7 @@ static inline void BoardTickLate(u64 t)
 	static const char* stop;			// why the trial ends; 0 = running
 	if (!stop)
 		{
-		if (t >= A64_SLOTB_MAX_MS)
+		if (t >= A64_SLOTB_MAX_MS && !(A64AbCard && A64AbCard()))		// (a dev card's bench run; an A/B card's slot is the system)
 			stop = "the slot B trial's time is up";
 		else if (t > A64_IDLE_STALL_MS && t - gA64LastIdle > A64_IDLE_STALL_MS)
 			stop = "no core idled";
