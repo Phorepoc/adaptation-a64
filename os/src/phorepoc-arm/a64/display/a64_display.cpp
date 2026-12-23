@@ -79,12 +79,12 @@ static TLinAddr Map(TInt aIdx, TPhysAddr aPhys, TInt aSize, TUint aAttr = EMapAt
 
 // Pauses only up to the PMIC: from the DSI link on, the sequence is timing-sensitive (pauses there = a white panel,
 // 2026-10-06) and runs back-to-back as in NuttX.
-#ifdef A64_DISP_FAST		// an image with a hard deadline (the 64-bit slot B test image, 16 s watchdog): no pauses, start at once
-static TBool StepPause = EFalse;
-const TInt KDispStartMs = 500;
-#else
+#ifdef A64_DISP_STEP		// (debugging a hanging step: a pause after each one, so that its line reaches the log; dark for 13 s)
 static TBool StepPause = ETrue;
 const TInt KDispStartMs = 4000;
+#else
+static TBool StepPause = EFalse;
+const TInt KDispStartMs = 500;
 #endif
 static TBool Resuming;		// the bring-up replayed after a screen-off (power rung P4): no pauses, no test pattern, no rail cycle
 
@@ -1597,9 +1597,15 @@ static TBool DisplayUpBody()
 	ekseam_puts("[EKERN][disp] framebuffer phys="); ekseam_puthex(FbPhys);
 	if (!Resuming)
 		{
-		TestPattern();
-		ekseam_puts("[EKERN][disp] test pattern drawn\n");
-		NKern::Sleep(NKern::TimerTicks(500));
+		if (StepPause)
+			{
+			TestPattern();
+			ekseam_puts("[EKERN][disp] test pattern drawn\n");
+			NKern::Sleep(NKern::TimerTicks(500));
+			}
+		else
+			for (TInt i = 0; i < KPanelW * KPanelH; ++i)		// until the first frame: the background of the start-up picture
+				Fb[i] = 0xFF0B0D10;								// (core os/data/icons/system/qgn_startup_screen.svg)
 		}
 
 	// A WARM reboot (every phlink push = SoC reset with the rails up) leaves TCON0 / DSI+D-PHY / DE running with the
@@ -1652,8 +1658,17 @@ static TBool DisplayUpBody()
 	if (!Step("panel reset high", a64_board_panel_reset(1))) return EFalse;
 	ph_mdelay(15);
 	if (!Step("st7703 panel init", a64_board_panel_init())) return EFalse;
-	// did the panel take the LONG packets? SETEXTC (0xB9) reads back F1 once unlocked (00 = long writes are lost)
-	Step("panel SETEXTC readback (0xB9; want 0xf1)", PanelRead(0xB9));
+	// did the panel take the LONG packets? Unlock its extended commands again and read a configured value, VCOM (the panel's
+	// own default is 0x4d). SETEXTC (0xB9) itself is no proof: it reads 00 after the wake-up although every setting is in place.
+	{
+	static const unsigned char KUnlock[4] = { 0xB9, 0xF1, 0x12, 0x83 };
+	a64_mipi_dsi_write(0, 0x39, KUnlock, sizeof(KUnlock));
+	ph_mdelay(10);
+	TInt vcom = PanelRead(0xB6);
+	for (TInt i = 0; i < 2 && vcom == 0; ++i)			// 0 = read before the unlock took effect (1 boot of 5)
+		vcom = PanelRead(0xB6);
+	Step("panel VCOM readback (0xB6; want 0x2c)", vcom);
+	}
 	Step("panel DSI error count (0x05)", PanelRead(0x05));
 	Step("panel power mode (0x0A; want 0x9c)", PanelRead(0x0A));
 	if (!Step("mipi dsi start (HSC + HSD)", a64_mipi_dsi_start())) return EFalse;
