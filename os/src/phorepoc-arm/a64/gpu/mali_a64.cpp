@@ -23,7 +23,11 @@ enum
 // PLL_GPU = 24 MHz * N / M. U-Boot leaves N = 99, M = 8 (297 MHz, the reset value; the first frames ran on it);
 // Linux runs the A64's GPU at 432 MHz (its only OPP: sun50i-a64.dtsi) = N 18, M 1 (fields hold N-1, M-1), integer
 // mode. Rung G9: set before the PLL is enabled, then wait for the lock.
-const TUint32 KPllGpu432 = (17u << 8) | 0u;
+// [24] selects the mode and is 0 for the FRACTIONAL one, where the factors are ignored and the output is a fixed
+// 270 MHz ([25] = 0) or 297 MHz (Linux ccu-sun50i-a64.c: frac enable BIT(24), active low; frac select BIT(25)).
+// The constant lacked it until 2026-12-23: the register read 0x90001100 and the GPU ran at 270 MHz. Measured on
+// an A64 phone with the bit set (0x91001100): a full-screen blit and its wait 13 ms -> 9.3 ms.
+const TUint32 KPllGpu432 = (1u << 24) | (17u << 8) | 0u;
 static TInt A64MaliPowerOn()
 	{
 	DPlatChunkHw* ccuChunk;

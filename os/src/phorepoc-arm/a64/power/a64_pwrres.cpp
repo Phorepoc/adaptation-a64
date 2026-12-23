@@ -37,7 +37,8 @@ enum
 	KCcuGpuClk	= 0x1A0		// [31] gating
 	};
 // the factors the drivers' own power-on code uses (gpu/mali_a64.cpp: 24 MHz * 18 = 432 MHz; vde/phevde_a64.cpp: 297 MHz)
-const TUint32 KPllGpu432 = (17u << 8) | 0u;
+// ([24] = integer mode: without it the PLL is in fractional mode at a fixed 270 MHz, see gpu/mali_a64.cpp)
+const TUint32 KPllGpu432 = (1u << 24) | (17u << 8) | 0u;
 const TUint32 KPllVe297 = 0x03006207;
 const TUint32 KPllEnable = 1u << 31, KPllLock = 1u << 28;
 
