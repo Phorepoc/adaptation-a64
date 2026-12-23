@@ -174,6 +174,11 @@ public:
 	void VbusChanged(TBool aPresent);				// the power input came or went (a64_glue.cpp PowerSample, via A64UsbccVbus)
 private:
 	void ResetCore();
+	void LeaveBus();
+	void Reattach();
+	static void WatchTimerFn(TAny* aPtr);
+	static void WatchDfcFn(TAny* aPtr);
+	void Watch();
 	inline volatile TUint8& R8(TUint aOff) const { return *(volatile TUint8*)(iBase + aOff); }
 	inline volatile TUint16& R16(TUint aOff) const { return *(volatile TUint16*)(iBase + aOff); }
 	inline volatile TUint32& R32(TUint aOff) const { return *(volatile TUint32*)(iBase + aOff); }
@@ -215,14 +220,32 @@ private:
 	TInt iPendingAddress;		// -1, or the address to write to FADDR when the status stage completes
 	TEndpoint iEndpoints[KUsbTotalEndpoints];
 	TDfcQue* iDfcQueue;
+	// the attach watch (see Watch)
+	NTimer iWatchTimer;
+	TDfc iWatchDfc;
+	TBool iWatching;			// the timer runs
+	TBool iAttached;			// the client asked for the connection (UdcConnect) and has not taken it back
+	TBool iNoVbus;				// the supply is gone
+	TBool iWasConfigured;		// configured since the last bus reset
+	TInt iOffLeft;				// watch ticks until the reconnect, 0 = none pending
+	TInt iWaited;				// watch ticks on the bus without a configuration
+	TInt iTries;				// reconnects since the last configuration
 	};
 
 _LIT(KDfcName, "USB_DFC");
 
+const TInt KWatchMs = 500;		// the attach watch's tick; the four below count ticks
+const TInt KOffTicks = 2;		// off the bus for 0.5 .. 1 s
+const TInt KQuickTries = 6;
+const TInt KQuickWait = 20;
+const TInt KSlowWait = 120;
+
 DA64Usbcc::DA64Usbcc()
 	: iBase(0), iChunk(NULL), iLock(TSpinLock::EOrderGenericIrqHigh0), iHwPowered(EFalse), iInitialized(EFalse),
 	  iIntBound(EFalse), iEp0Configured(EFalse), iEp0State(EEp0Idle), iEp0AckPending(EFalse), iEp0OutLength(0),
-	  iEp0OutReceived(0), iPendingAddress(-1), iDfcQueue(NULL)
+	  iEp0OutReceived(0), iPendingAddress(-1), iDfcQueue(NULL), iWatchTimer(WatchTimerFn, this),
+	  iWatchDfc(WatchDfcFn, this, 1), iWatching(EFalse), iAttached(EFalse), iNoVbus(EFalse), iWasConfigured(EFalse),
+	  iOffLeft(0), iWaited(0), iTries(0)
 	{
 	memclr(iEndpoints, sizeof(iEndpoints));
 	}
@@ -383,6 +406,12 @@ TInt DA64Usbcc::StartUdc()
 		}
 	Interrupt::Enable(KIntIdUsbOtg);
 	iInitialized = ETrue;
+	if (!iWatching)
+		{
+		iWatching = ETrue;
+		iWatchDfc.SetDfcQ(iDfcQueue);
+		iWatchTimer.OneShot(NKern::TimerTicks(KWatchMs));
+		}
 	UTr("usbc: StartUdc done\n");
 	return KErrNone;
 	}
@@ -408,12 +437,14 @@ TInt DA64Usbcc::UdcConnect()
 	R8(KMuDevctl) |= 0x01;							// SESSION
 	R8(KMuPower) = KPowerSoftConn | KPowerHsEnab;	// high speed (2026-10-12): the host chirps at reset
 	Unlock(irq);
+	iAttached = ETrue;
 	UTr("usbc: connected (soft-connect)\n");
 	return KErrNone;
 	}
 
 TInt DA64Usbcc::UdcDisconnect()
 	{
+	iAttached = EFalse;
 	const TInt irq = Lock();
 	R8(KMuPower) &= ~KPowerSoftConn;
 	Unlock(irq);
@@ -423,8 +454,8 @@ TInt DA64Usbcc::UdcDisconnect()
 // VBUS (2026-11-18): the PHY's VBUS-valid is forced (see PowerUpHardware), so the controller never saw the cable go: after a
 // pull or a collapse of the supply it kept its session, and a new cable could not enumerate it until a reboot (the debug
 // link's old "only a reboot fixes it"). The AXP803's power-input state now drives it: gone = soft-disconnect and the PIL
-// to Powered; back = reset the OTG core (bus reset line of the CCU), reload the registers, reset the endpoint state and
-// connect again, so the host sees a device attach cleanly.
+// to Powered; back = off the bus for at least half a second, then reset the OTG core (bus reset line of the CCU), reload
+// the registers and connect again (Watch), so the host sees a clean detach and attach.
 void DA64Usbcc::ResetCore()
 	{
 	const TInt irq = Lock();
@@ -438,21 +469,90 @@ void DA64Usbcc::ResetCore()
 	Unlock(irq);
 	}
 
+void DA64Usbcc::LeaveBus()
+	{
+	A64PhLinkBusLost();							// phlink: the requests in flight are gone (the PIL does not complete them)
+	(void)UsbDisconnect();							// off the bus, the PIL's device state -> Powered
+	Reset();										// our endpoint / ep0 bookkeeping
+	iWasConfigured = EFalse;
+	iWaited = 0;
+	}
+
+// Off the bus now, back on it KOffTicks watch ticks later. The two were 0.4 ms apart until 2026-12-23: a hub may take that for
+// a glitch on the line and never report the detach.
+void DA64Usbcc::Reattach()
+	{
+	LeaveBus();
+	iOffLeft = KOffTicks;
+	}
+
 void DA64Usbcc::VbusChanged(TBool aPresent)
 	{
 	if (!iInitialized)
 		return;
 	UTr2("usbc: VBUS ", aPresent ? 1 : 0);
-	A64PhLinkBusLost();							// phlink: the requests in flight are gone (the PIL does not complete them)
-	(void)UsbDisconnect();							// off the bus, the PIL's device state -> Powered
-	Reset();										// our endpoint / ep0 bookkeeping
+	iNoVbus = !aPresent;
+	iTries = 0;
 	if (aPresent)
+		Reattach();
+	else
 		{
+		LeaveBus();
+		iOffLeft = 0;
+		}
+	}
+
+// THE ATTACH WATCH (2026-12-23). A supply that flickers while the host enumerates the device leaves it attached and not
+// configured: the host gives up after a few tries ("device descriptor request failed") and never asks again until the
+// device leaves the bus, which nothing here did -- the link stayed dead until the cable was replugged. Every KWatchMs:
+// on the bus, supplied, and not configured for 10 s -> off the bus and on again; after KQuickTries only once a minute (a
+// wall charger never configures anything). A host that sleeps is left alone: suspended after a configuration.
+void DA64Usbcc::WatchTimerFn(TAny* aPtr)
+	{
+	static_cast<DA64Usbcc*>(aPtr)->iWatchDfc.Add();
+	}
+
+void DA64Usbcc::WatchDfcFn(TAny* aPtr)
+	{
+	DA64Usbcc* const self = static_cast<DA64Usbcc*>(aPtr);
+	self->Watch();
+	self->iWatchTimer.OneShot(NKern::TimerTicks(KWatchMs));
+	}
+
+void DA64Usbcc::Watch()
+	{
+	if (!iInitialized || iNoVbus)
+		return;
+	if (iOffLeft > 0)
+		{
+		if (--iOffLeft > 0)
+			return;
 		ResetCore();
 		Kern::NanoWait(200000);
 		(void)UsbConnect();
-		UTr("usbc: VBUS back: core reset, reconnected\n");
+		UTr("usbc: core reset, reconnected\n");
+		return;
 		}
+	if (!iAttached)
+		return;
+	const TUsbcDeviceState state = GetDeviceStatus();
+	if (state == EUsbcDeviceStateConfigured)
+		{
+		iWasConfigured = ETrue;
+		iTries = 0;
+		iWaited = 0;
+		return;
+		}
+	if (state == EUsbcDeviceStateSuspended)
+		{
+		if (iWasConfigured)
+			return;
+		}
+	if (++iWaited < (iTries < KQuickTries ? KQuickWait : KSlowWait))
+		return;
+	++iTries;
+	UTr2("usbc: attached but not configured, reconnecting; state ", (TUint32)state);
+	Reattach();
 	}
 
 static DA64Usbcc* TheUsbcc;
@@ -1088,6 +1188,7 @@ void DA64Usbcc::UdcInterruptService()
 	if (intr & KIntrReset)
 		{
 		UTr("usbc: bus reset\n");
+		iWasConfigured = EFalse;					// the host starts over: a suspend from here on is a host that gave up
 		(void)DeviceEventNotification(EUsbEventReset);
 		}
 	if (intr & KIntrResume)
