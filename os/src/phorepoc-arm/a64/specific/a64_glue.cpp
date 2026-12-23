@@ -1472,9 +1472,17 @@ static void MonPutName(DThread* aT)
 static TUint64 MonCpuTime(NThread* aT, TUint64 aNow)
 	{
 	TUint64 t = aT->iTotalCpuTime.i64;
+	// the stretch since the core last rescheduled: that timestamp is what the scheduler banks a thread's time against
+	// (UpdateThreadTimes: delta = now - iLastTimestamp). A thread's own iLastStartTime is never written (only a thread
+	// group's is): measured from it, a running thread gained a stale stretch of many times the period, and an idle
+	// thread so much that its core read 0 % busy
 	for (TInt c = 0; c < NKern::NumberOfCpus() && c < KMaxCpus; ++c)
-		if (TheSubSchedulers[c].iCurrentThread == aT && aNow > aT->iLastStartTime.i64)
-			t += aNow - aT->iLastStartTime.i64;
+		if (TheSubSchedulers[c].iCurrentThread == aT)
+			{
+			const TUint64 last = TheSubSchedulers[c].iLastTimestamp.i64;
+			if (aNow > last)
+				t += aNow - last;
+			}
 	return t;
 	}
 
