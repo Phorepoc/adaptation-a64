@@ -298,9 +298,15 @@ void Arm64StartInput()
 static TUint64 CpuTime(NThread* aT, TUint64 aNow)
 	{
 	TUint64 t = aT->iTotalCpuTime.i64;
+	// the stretch since the core last rescheduled (what UpdateThreadTimes banks against): a thread's own
+	// iLastStartTime is never written, see a64_glue.cpp MonCpuTime
 	for (TInt c = 0; c < NKern::NumberOfCpus() && c < KMaxCpus; ++c)
-		if (TheSubSchedulers[c].iCurrentThread == aT && aNow > aT->iLastStartTime.i64)
-			t += aNow - aT->iLastStartTime.i64;
+		if (TheSubSchedulers[c].iCurrentThread == aT)
+			{
+			const TUint64 last = TheSubSchedulers[c].iLastTimestamp.i64;
+			if (aNow > last)
+				t += aNow - last;
+			}
 	return t;
 	}
 extern "C" TInt A64CpuBusy(TUint64* aLastNow, TUint64* aLastIdle, TUint* aBusy, TInt aMax)

@@ -315,9 +315,15 @@ static TInt ProfName(TUint8* aBuf, TInt aMax, TInt aN, DObject* aObj)
 static TUint64 ProfCpuTime(NThread* aT, TUint64 aNow)		// a64_dispglue.cpp's CpuTime (a64_glue.cpp MonCpuTime)
 	{
 	TUint64 t = aT->iTotalCpuTime.i64;
+	// the stretch since the core last rescheduled (what UpdateThreadTimes banks against): a thread's own
+	// iLastStartTime is never written, see a64_glue.cpp MonCpuTime
 	for (TInt c = 0; c < NKern::NumberOfCpus() && c < KMaxCpus; ++c)
-		if (TheSubSchedulers[c].iCurrentThread == aT && aNow > aT->iLastStartTime.i64)
-			t += aNow - aT->iLastStartTime.i64;
+		if (TheSubSchedulers[c].iCurrentThread == aT)
+			{
+			const TUint64 last = TheSubSchedulers[c].iLastTimestamp.i64;
+			if (aNow > last)
+				t += aNow - last;
+			}
 	return t;
 	}
 extern "C" TUint64 Lp64FreeRamInBytes();	// kernel-lp64 flexible mmu.cpp (exact; Kern::FreeRamInBytes saturates)
