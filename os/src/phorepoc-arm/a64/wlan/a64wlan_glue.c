@@ -942,7 +942,7 @@ int a64wlan_tx(const unsigned char *frame, unsigned len, unsigned mgmt, void *co
 	struct ieee80211_tx_info *info;
 	struct ieee80211_tx_control ctl;
 	struct ieee80211_key_conf *key = (struct ieee80211_key_conf *)0;
-	unsigned headroom, tail = 0;
+	unsigned headroom;
 	if (!a64_vif)
 		return -ENODEV;
 	if (!test_bit(RTW_FLAG_RUNNING, a64_rtwdev->flags))
@@ -953,19 +953,17 @@ int a64wlan_tx(const unsigned char *frame, unsigned len, unsigned mgmt, void *co
 		key = a64_tx_key(sec);
 		if (!key)
 			return -EINVAL;
-		/* the chip appends the ICV (WEP, TKIP: 4) / the CCMP MIC (8) in space the packet length already counts --
-		 * the vendor's TX path (rtl8723cs-fresh-driver.md, r8703b_trx.c); Linux's mac80211 + rtw88 is not the
-		 * reference here (PHE difference 5) */
-		tail = sec == A64WLAN_SEC_AES ? 8 : 4;
+		/* No room for the ICV (WEP, TKIP: 4) or the CCMP MIC (8): the chip appends it and counts it itself, as with
+		 * mac80211 + rtw88 (and the vendor driver, which counts it only when it encrypts in software). Room added here
+		 * went out as 8 more bytes of data: an IP packet over 1492 bytes became an Ethernet frame over the 1500-byte
+		 * limit and the access point dropped it. */
 	}
 	headroom = a64_rtwdev->chip->tx_pkt_desc_sz + 16;
-	skb = shim_alloc_skb(headroom + len + tail + 8);
+	skb = shim_alloc_skb(headroom + len + 8);
 	if (!skb)
 		return -ENOMEM;
 	skb_reserve(skb, headroom);
 	skb_put_data(skb, frame, len);
-	if (tail)
-		memset(skb_put(skb, tail), 0, tail);
 	/* sequence numbers -- mac80211 tx.c ieee80211_tx_h_sequence, which runs before every driver: no number for
 	 * control frames, frames shorter than a 3-address header, QoS-null; QoS unicast data from the station's per-TID
 	 * counter; everything else (management, non-QoS data, multicast) from the interface counter
