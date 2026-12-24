@@ -52,6 +52,22 @@ static inline void BoardPrintLeave()
 	__asm__ __volatile__("dsb sy; dc civac, %0; dsb sy" : : "r"(o) : "memory");
 	}
 
+// WHERE THE LAST BOOT STOPPED: the RTC's eight general-purpose registers (0x01F00100..) keep their contents over every
+// reset, which DRAM does not (the crumb page read back as noise after a watchdog reset and after our own, 2026-12-24).
+// word 0 = CPU 0's tick, 1..3 = its interrupted pc / lr / thread (low 32 bits), 4..5 = CPU 1's pc / lr, 6 = the SD
+// transfer under way (bit 31 set, bit 30 = write, the sector below; 0 = none), 7 = 'P' << 24 | the log's length.
+// Every tick for the first minute, then every 16th. BoardPlatform prints the previous boot's.
+static inline volatile u32* LastPos() { return (volatile u32*)PA2VA(0x01F00100UL); }
+static inline void NoteLastPos(TInt aCpu, u64 aTick, u64 aPc, u64 aLr, u64 aThread)
+	{
+	if (aCpu > 1 || (aTick > 60000 && (aTick & 15)))
+		return;
+	volatile u32* p = LastPos();
+	if (aCpu) { p[4] = (u32)aPc; p[5] = (u32)aLr; return; }
+	p[0] = (u32)aTick; p[1] = (u32)aPc; p[2] = (u32)aLr; p[3] = (u32)aThread;
+	p[7] = ((u32)'P' << 24) | (gLogLen & 0xFFFFFF);
+	}
+
 // the SD controller is shared with the block driver (a64_sdblk.cpp, thread context, any core): it holds this around
 // each transfer; a flush (the tick ISR) only try-takes it and skips that flush while the driver is mid-transfer (a
 // flush cutting into a transfer left the card busy, and a busy card sends the boot ROM past the SD card)
@@ -61,6 +77,7 @@ extern "C" { volatile TUint64 gA64SdOwner; }
 static volatile u32 gA64SdIoCalls, gA64SdIoSectors, gA64SdIoMs;	// block-driver I/O since the last [mon] sd io line
 extern "C" void A64SdTraffic(TUint aWrite, TUint aSector, TUint aCount, TUint aDone)
 	{
+	LastPos()[6] = aDone ? 0 : 0x80000000u | (aWrite ? 0x40000000u : 0) | (aSector & 0x3FFFFFFFu);
 	volatile u32* c = (volatile u32*)(gCrumbVa + 0x100);
 	static TBool fresh;		// (this boot's counts: the area keeps the previous boot's)
 	if (!fresh) { fresh = TRUE; c[0] = 0x52544453; c[1] = c[2] = c[7] = 0; }
@@ -161,6 +178,7 @@ static inline void BoardTickEarly(TSubScheduler& ss, u64 t, const u64* aFrame)
 	// ring = the next index. Survives the reset.
 	A64NoteIdle(ss, t);
 	const TInt c = ss.iCpuNum & 3;
+	NoteLastPos(c, t, aFrame[31], aFrame[30], (u64)ss.iCurrentThread);
 	volatile u32* base = (volatile u32*)(gCrumbVa + 0x200 + 0x200 * c);
 	const u32 i = base[64] & 15;
 	volatile u32* w = base + 4 * i;
@@ -332,7 +350,11 @@ static inline void BoardTickLate(u64 t)
 #endif
 static void BoardTickAp(TSubScheduler& ss)
 	{
-	{ static u64 apT[4]; const TInt hc = ss.iCpuNum & 3; A64HotNote(ss, ++apT[hc], gTickPc[hc], gTickLr[hc]); }
+	{
+	static u64 apT[4]; const TInt hc = ss.iCpuNum & 3;
+	A64HotNote(ss, ++apT[hc], gTickPc[hc], gTickLr[hc]);
+	NoteLastPos(hc ? hc : 2, apT[hc], gTickPc[hc], gTickLr[hc], 0);
+	}
 	static volatile u32 owner;			// 1 + the CPU that took over; 0 = CPU 0 alive
 	static u64 lastT[4]; static u32 still[4];
 	static u64 synth;
@@ -455,18 +477,20 @@ static void BoardPlatform(u64 dtb_pa, u64& ramBase, u64& ramTop)
 	{
 	// no DTB from the loader: the board's DRAM, the A64's GIC-400
 	(void)dtb_pa;
-	{	// the previous boot's last crumb, before this boot's first one replaces it: a boot that dies before its first SD
-		// log flush (slot A then replays "stage 1, len 0") leaves only this behind (slot A's 32-bit kernel keeps its
-		// crumbs elsewhere and never touches this page; a power cycle clears it)
-		volatile u32* c = (volatile u32*)(A64_CRUMB_VA);
-		__asm__ __volatile__("dsb sy; dc civac, %0; dsb sy" : : "r"(c) : "memory");
-		const u32 magic = c[0], stage = c[1], val = c[2];
-		a64_crumb(0x40, 0);
-		if (magic == 0x53343650)
-			{ Trace("previous boot's last crumb", stage); Trace("  its value", val); }
-		else
-			kputs("  [aboot] no crumb from a previous boot (cold start)\n");
+	a64_crumb(0x40, 0);
+	{	// where the previous arm64 boot stopped (NoteLastPos), before this boot's first tick replaces it: all there is
+		// after a boot that died before its first SD log flush (slot A then replays "stage 1, len 0")
+	const volatile u32* p = LastPos();
+	if ((p[7] >> 24) == 'P')
+		{
+		kputs("  [aboot] the previous boot's last tick "); kputdec(p[0]);
+		kputs(": cpu 0 pc "); kputhex(p[1]); kputs(" lr "); kputhex(p[2]); kputs(" thread "); kputhex(p[3]);
+		kputs(", cpu 1 pc "); kputhex(p[4]); kputs(" lr "); kputhex(p[5]);
+		kputs(", sd transfer "); kputhex(p[6]); kputs(", log "); kputdec(p[7] & 0xFFFFFF); kputs(" bytes\n");
 		}
+	else
+		kputs("  [aboot] no record of a previous boot's last tick\n");
+	}
 	ramBase = A64_RAM_BASE; ramTop = A64_RAM_TOP;
 #ifdef PHE_BOOTCFG_OFF
 	{	// boot.cmd's RAM word (the user's boot config on the card), written at __bootcfg with the caches off
@@ -496,6 +520,7 @@ static const SBoardMap KBoardMaps[] =
 	{ PA2VA(0x01C0F000UL), 0x01C0F000UL, KPageSize, 0 },		// SMHC0 (the SD log, the block driver)
 	{ PA2VA(0x01C20000UL), 0x01C20000UL, KPageSize, 0 },		// CCU + PIO + WDOG0
 	{ PA2VA(0x01C28000UL), 0x01C28000UL, KPageSize, 0 },		// UART0 (+ UART1..3: Bluetooth, the modem)
+	{ PA2VA(0x01F00000UL), 0x01F00000UL, KPageSize, 0 },		// RTC (LastPos)
 	{ PA2VA(0x01F02000UL), 0x01F02000UL, KPageSize, 0 },		// R_PIO (+0xC00; the drivers' KHwBaseRPio)
 	{ PA2VA(0x01C81000UL), 0x01C81000UL, 2 * KPageSize, 0 },	// GICD + GICC
 	{ A64_CRUMB_KVA, A64_CRUMB_PA, KPageSize, 1 },			// the crumb page (RAM)

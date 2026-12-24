@@ -124,7 +124,13 @@ static TBool SdWriteMulti(TUint aSector, TUint aCount, const TUint32* aBuf, TUin
 	if (!ok) { SdRecover(); return EFalse; }
 	return SdWaitClear(KSdStatus, KSdStatusCardBusy);
 	}
-static NFastMutex SdMutex;
+// ONE mutex for both copies of this file (C: and E:): with one each, a thread of one copy could spin in SdOwn below for
+// a controller whose owner -- the other copy's thread, pre-empted mid-transfer on the same core -- never runs again
+#ifdef A64SDBLK_E
+extern NFastMutex gA64SdMutex;
+#else
+NFastMutex gA64SdMutex;
+#endif
 extern "C" volatile TUint64 gA64SdOwner;		// a64_aboot.h: shared with the tick ISR's SD log flush
 static void SdOwn()
 	{	// (no deadlock with the tick ISR on this core: it only try-takes; a flush running on another core ends soon)
@@ -140,7 +146,7 @@ static TBool SdWrite(TUint aSector, TUint aCount, const TUint32* aBuf, TUint aLo
 	for (TUint done = 0; done < aCount && ok; )
 		{
 		const TUint n = aCount - done < KSdMultiMax ? aCount - done : KSdMultiMax;
-		NKern::FMWait(&SdMutex);
+		NKern::FMWait(&gA64SdMutex);
 		SdOwn();
 		A64SdTraffic(1, aSector + done, n, 0);
 		// feed -> transfer -> done as one unit no other thread can stretch: pre-emption locked (each try <= 3 s)
@@ -155,7 +161,7 @@ static TBool SdWrite(TUint aSector, TUint aCount, const TUint32* aBuf, TUint aLo
 			}
 		A64SdTraffic(1, aSector + done, n, 1);
 		SdFree();
-		NKern::FMSignal(&SdMutex);
+		NKern::FMSignal(&gA64SdMutex);
 		done += n;
 		}
 	return ok;
@@ -166,14 +172,14 @@ static TBool SdRead(TUint aSector, TUint aCount, TUint32* aBuf)
 	for (TUint done = 0; done < aCount && ok; )
 		{
 		const TUint n = aCount - done < KSdMultiMax ? aCount - done : KSdMultiMax;
-		NKern::FMWait(&SdMutex);
+		NKern::FMWait(&gA64SdMutex);
 		SdOwn();
 		A64SdTraffic(0, aSector + done, n, 0);
 		ok = SdReadMulti(aSector + done, n, aBuf + done * 128);
 		if (!ok) ok = SdReadMulti(aSector + done, n, aBuf + done * 128);	// one retry after the recovery
 		A64SdTraffic(0, aSector + done, n, 1);
 		SdFree();
-		NKern::FMSignal(&SdMutex);
+		NKern::FMSignal(&gA64SdMutex);
 		done += n;
 		}
 	return ok;
@@ -245,7 +251,8 @@ static TBool SdCommand(TUint32 aCmd, TUint32 aArg)
 static TUint SdCardSectors()
 	{
 	const TUint32 KResp = 1u << 6, KLong = 1u << 7, KCrc = 1u << 8;
-	NKern::FMWait(&SdMutex);
+	NKern::FMWait(&gA64SdMutex);
+	SdOwn();								// (the tick's SD log flush must not cut into the CMD7 .. CMD7 sequence)
 	TUint32 csd[4] = { 0, 0, 0, 0 }, rca = 0;
 	TBool ok = SdWaitClear(KSdStatus, KSdStatusCardBusy) && SdCommand(7, 0);
 	if (ok) ok = SdCommand(KResp | KCrc | 3, 0);
@@ -256,7 +263,8 @@ static TUint SdCardSectors()
 		if (ok) for (TInt i = 0; i < 4; ++i) csd[i] = Sd(0x20 + 4 * i);
 		}
 	const TBool sel = rca && SdCommand(KResp | KCrc | 7, rca) && SdWaitClear(KSdStatus, KSdStatusCardBusy);
-	NKern::FMSignal(&SdMutex);
+	SdFree();
+	NKern::FMSignal(&gA64SdMutex);
 	Kern::Printf(SDBLK_NAME "csd rca %x selected %d csd %08x %08x %08x %08x", rca, sel, csd[3], csd[2], csd[1], csd[0]);
 	if (!(ok && sel && (csd[3] >> 30) == 1)) return 0;
 	return ((((csd[2] & 0x3F) << 16) | (csd[1] >> 16)) + 1) * 1024;
