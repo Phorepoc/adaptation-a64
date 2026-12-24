@@ -62,6 +62,7 @@ void a64wlan_set_firmware(const unsigned char *data, unsigned size) { shim_firmw
 void a64wlan_set_wow_firmware(const unsigned char *data, unsigned size) { shim_firmware_provide("rtw8703b_wow_fw.bin", data, size); }
 
 /* ---------------------------------------------------------------- probe */
+unsigned a64wlan_soc_tail(void);	/* a64sdio.cpp */
 int a64wlan_probe(void)
 {
 	struct ieee80211_hw *hw;
@@ -71,9 +72,14 @@ int a64wlan_probe(void)
 	hw = sdio_get_drvdata(&a64_func);
 	struct rtw_dev *rd = hw->priv;
 	/* the phone's efuse holds no MAC (normal: Linux takes local-mac-address, which U-Boot derives from the SoC
-	 * SID); rtw88 made a random locally-administered one, some APs refuse those (W4 boot 240): Realtek's OUI + the
-	 * random tail (a stable SID-derived tail is a later rung). mac80211 copies perm_addr to the interface. */
+	 * SID); rtw88 made a random locally-administered one, some APs refuse those (W4 boot 240): Realtek's OUI + U-Boot's
+	 * tail for this SoC, so the router knows the phone again (the random tail only when the ID cannot be read).
+	 * mac80211 copies perm_addr to the interface. */
+	const unsigned tail = a64wlan_soc_tail();
 	rd->efuse.addr[0] = 0x00; rd->efuse.addr[1] = 0xe0; rd->efuse.addr[2] = 0x4c;
+	if (tail) {
+		rd->efuse.addr[3] = (u8)(tail >> 16); rd->efuse.addr[4] = (u8)(tail >> 8); rd->efuse.addr[5] = (u8)tail;
+	}
 	SET_IEEE80211_PERM_ADDR(hw, rd->efuse.addr);
 	a64_rtwdev = rd;		/* last: a64wlan_is_probed() (the power HAL, another thread) means the MAC below is final */
 	/* the antenna grant (boots 257-271): our MAC's ACK exchange worked only while WiFi held the grant in software

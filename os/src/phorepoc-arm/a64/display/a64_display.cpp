@@ -1924,7 +1924,7 @@ extern "C" void A64DisplayBlank(TBool aBlank)
 	if (aBlank == BlBlanked)
 		return;
 	BlBlanked = aBlank;
-	ekseam_puts(aBlank ? "[EKERN][disp] blank (backlight off)\n" : "[EKERN][disp] unblank (backlight on)\n");
+	ekseam_puts(aBlank ? "[EKERN][disp] blank (backlight dimmed)\n" : "[EKERN][disp] unblank (backlight on)\n");
 	BlApply();
 	}
 

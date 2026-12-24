@@ -676,6 +676,36 @@ static TInt Cmd53Xfer(TBool aWrite, TUint aAddr, TUint8* aBuf, TUint aCount)
 	}
 
 static TBool HostUp;
+// The last three bytes of the station address. The WiFi chip's efuse holds no address; Linux takes the one U-Boot derives
+// from the SoC's ID (board/sunxi/board.c: the CRC-32 of SID words 1..3, never all zero), the same one at every start.
+// 0 = the ID could not be read.
+extern "C" unsigned a64wlan_soc_tail()
+	{
+	DPlatChunkHw* c = 0;
+	NKern::ThreadEnterCS();
+	const TInt r = DPlatChunkHw::New(c, 0x01C14000u, 0x1000, EMapAttrSupRo | EMapAttrFullyBlocking);
+	TUint32 sid[4] = { 0, 0, 0, 0 };
+	if (r == KErrNone)
+		{
+		volatile const TUint32* const p = (volatile const TUint32*)(c->LinearAddress() + 0x200);	// the efuse words
+		for (TInt i = 0; i < 4; ++i)
+			sid[i] = p[i];
+		c->Close(0);
+		}
+	NKern::ThreadLeaveCS();
+	if (r != KErrNone || !sid[0])
+		return 0;
+	TUint32 crc = 0xFFFFFFFFu;
+	for (TInt i = 4; i < 16; ++i)
+		{
+		crc ^= (sid[i / 4] >> (8 * (i % 4))) & 0xFF;
+		for (TInt b = 0; b < 8; ++b)
+			crc = (crc >> 1) ^ ((crc & 1) ? 0xEDB88320u : 0);
+		}
+	crc = ~crc & 0xFFFFFFu;
+	return crc ? crc : 0x800000u;
+	}
+
 extern "C" TBool A64SdioHostInit()
 	{
 	if (HostUp)
