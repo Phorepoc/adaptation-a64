@@ -27,10 +27,13 @@
 // on at StartTransfer and off ~1.5 s after StopTransfer (a key click opens and closes the channel each time).
 // Volume = the soundsc contract (255 = max, 0.5 dB per step; mdasoundadapter sends dB codes): coarse 1.5 dB steps on
 // LINEOUT, the remainder in 0.75 dB steps on the DAC digital volume, 0 = mute.
-// The record unit (4) delivers silence at the real rate from a timer (mdasoundadapter opens it with every playback;
-// a synchronous completion from TransferData faults the LDD). The real MIC1 path is v2.
+// The record unit (4): MIC1 -> boost -> left ADC -> AIF1 slot 0 -> DAI RX FIFO (+0x10) -> DMA channel 6 (source DRQ 15) -> a ring
+// of 16 periods of 10 ms. The converters and the DAI share one rate with playback, and playback always runs at 48 kHz (the mixer of
+// mdasoundadapter), so the microphone is taken at 48 kHz too and a low-pass filter brings it to the rate asked for (8, 12, 16, 24 kHz;
+// the adapter makes the others from these). The microphone and its bias are on only while a recording runs.
 // A64_SOUND_TEST: a boot self-test plays 1 s of 440 Hz through the ring before any LDD.
 #include <kernel/kern_priv.h>
+#include <kernel/cache.h>
 #include <drivers/soundsc.h>
 #include <assp.h>
 #include "syborg.h"
@@ -44,7 +47,7 @@ static inline volatile TUint32& R32(TLinAddr aBase, TUint aOff) { return *(volat
 static const TPhysAddr KPhysDma = 0x01C02000, KPhysAudio = 0x01C22000, KPhysPrcm = 0x01F01000;
 static const TUint KDai = 0xC00, KCodec = 0xE00, KAddaPr = 0x5C0;			// offsets in the audio / PRCM pages
 static const TInt KIntDma = 32 + 50;											// GIC SPI 50
-static const TUint KDmaChan = 7, KDrqCodec = 15, KDrqSdram = 1;
+static const TUint KDmaChan = 7, KDmaRxChan = 6, KDrqCodec = 15, KDrqSdram = 1;	// port 15 = the codec as source and as destination (3.11.2.2)
 // CCU (KHwBaseCcuPio + 0; 3.3.4): PLL_AUDIO_CTRL 0x008, PLL_AUDIO_PAT_CTRL 0x284, PLL_AUDIO_BIAS 0x224, BUS_CLK_GATING_REG0/2
 // 0x060/0x068 (DMA_GATING bit 6, AC_DIG_GATING bit 0), AC_DIG_CLK 0x140, BUS_SOFT_RST_REG0 0x2C0 (DMA_RST bit 6),
 // BUS_SOFT_RST_REG3 0x2D0 (AC_RST bit 0; named KCcuBusReset2 below)
@@ -55,6 +58,7 @@ static const TUint KCcuPllAudio = 0x008, KCcuPllAudioPat = 0x284, KCcuPllAudioBi
 static const TUint KI2sCtrl = 0x00, KI2sFmt0 = 0x04, KI2sFifoCtrl = 0x14, KI2sFifoSta = 0x18,
 				   KI2sDmaIntCtrl = 0x1C, KI2sClkDiv = 0x24, KI2sTxCnt = 0x28,
 				   KI2sTxChanSel = 0x30, KI2sTxChanMap = 0x34, KI2sRxChanSel = 0x38, KI2sRxChanMap = 0x3C,
+				   KI2sFifoRx = 0x10, KI2sRxCnt = 0x2C,							// 3.20.5.5 DA_RXFIFO, .12 DA_RXCNT
 				   KI2sFifoTx = 0x20;												// the A64 codec DAI's TX FIFO
 // digital codec, manual offset - 0x200 (3.20.5.18 SYSCLK_CTL 0x20C, .19 MOD_CLK_ENA, .20 MOD_RST_CTL, .21 SYS_SR_CTRL,
 // .24 AIF1CLK_CTRL 0x240, .26 AIF1_DACDAT_CTRL 0x248, .30 AIF1_VOL_CTRL3 0x258, .53 DAC_DIG_CTRL 0x320, .54 DAC_VOL_CTRL
@@ -65,6 +69,15 @@ static const TUint KCdSysClk = 0x00C, KCdModClkEna = 0x010, KCdModRst = 0x014, K
 // MIX_DAC_CTRL, .218 JACK_MIC_CTRL)
 static const TUint KAnHpCtrl = 0x00, KAnOlMix = 0x01, KAnOrMix = 0x02, KAnLineoutCtrl0 = 0x05, KAnLineoutCtrl1 = 0x06,
 				   KAnMixDac = 0x0A, KAnJackMic = 0x1D;
+// the microphone: the ADC side, for recordings (Mic below) and calls (VoiceRoute)
+static const TUint KCdAif1AdcDat = 0x044, KCdAif1Mxr = 0x04C, KCdAif1AdcVol = 0x050,	// 3.20.5.25 0x244 AIF1_ADCDAT_CTRL, .27 0x24C AIF1_MXR_SRC, .28 0x250 AIF1_VOL_CTRL1
+				   KCdAdcDig = 0x100, KCdAdcVol = 0x104;				// 3.20.5.47 0x300 ADC_DIG_CTRL, .48 0x304 ADC_VOL_CTRL
+static const TUint KAif1Adc0LEn = 1u << 15, KAif1Adc0REn = 1u << 14, KAif1Adc0RFromL = 1u << 8,	// 3.20.5.25: ADC0L/R_ENA, ADC0R_SRC 01 = ADC0L
+				   KAif1MxrAdcL = 1u << 13;							// 3.20.5.27: the slot's left mixer <- ADCL
+static const TUint KModAdc = 1u << 3, KAdcEnad = 1u << 15, KVol0dB = 0xA0A0u;	// 3.20.5.19/20; 3.20.5.47 ENAD; 0xA0 = 0 dB per channel
+static const TUint KAnMic1Ctrl = 0x07, KAnAdcMixL = 0x0B, KAnAdcCtrl = 0x0D, KAnMicBias = 0x0E;	// 3.20.5.196, .200, .202, .203
+static const TUint8 KMic1AmpEn = 1u << 3, KMic1BoostRec = 4u;			// 3.20.5.196: MIC1AMPEN; MIC1BOOST 100 = 33 dB (the chip's default)
+static const TUint8 KAdcMixMic1 = 1u << 6, KAdcLEn = 1u << 6, KMicBiasEn = 1u << 7;	// 3.20.5.200 / .202 ADCLEN / .203 MMICBIASEN
 #ifdef PHE_MODEM
 // the voice call path state (VoiceRoute below); the codec stays powered while a path is on
 static TDfc* VoiceDfc;
@@ -81,6 +94,9 @@ static const TUint KPeriods = 16, KMaxPeriodBytes = 2048, KRingMax = KMaxPeriodB
 static const TInt KMaxTransfer = 8192;
 static const TInt KMaxFrags = 32;
 static const TInt KMaxRxFrags = 2;
+static const TInt KRxHz = 48000;								// the microphone's rate; 480 frames = 10 ms per period
+static const TUint KRxPeriods = 16, KRxPeriodFrames = 480, KRxPeriodBytes = KRxPeriodFrames * 4, KRxRingBytes = KRxPeriods * KRxPeriodBytes;
+static const TInt KRxMaxTaps = 96;
 static const TInt KAmpHoldOffMs = 1500;
 // the amp OFF during a stream's digital silence (user, 2026-10-15: hiss with no music -- games keep their stream open and
 // write zeros): after the whole ring + this much queued silence the last sound has played; any sound turns it back on
@@ -89,7 +105,7 @@ static const TInt KAmpSilenceMs = 300;
 _LIT(KA64PddName, "SoundSc.A64");
 
 struct SLli { TUint32 iCfg, iSrc, iDst, iLen, iPara, iNext; TUint32 iPad[2]; };	// 32 B each (the DMA reads 24)
-struct SFrag { TUint iId; TInt iBytes; TUint32 iEnd; };								// iEnd = the write counter after it
+struct SFrag { TUint iId; TInt iBytes; TUint32 iEnd; TLinAddr iLin; };				// iEnd = the write counter after it; iLin: record only
 
 class DA64SoundPdd;
 
@@ -112,16 +128,17 @@ public:
 	void AmpOn();
 	void AmpOff();
 	void SelfTest();
-	// the record unit: silence at the real rate
+	// the record unit: the microphone
 	TInt RxQueue(TLinAddr aLin, TInt aBytes, TUint aId);
+	TInt RxStart();
 	void RxStop();
-	void RxArm();
+	void RxStep();
+	void RxComplete(TUint aId, TInt aBytes);
 	static void Isr(TAny* aPtr);
 	static void DoneDfcFn(TAny* aPtr);
 	static void AmpTimerFn(TAny* aPtr);
 	static void AmpDfcFn(TAny* aPtr);
 	static void PowerDfcFn(TAny* aPtr);
-	static void RxTimerFn(TAny* aPtr);
 	static void RxDfcFn(TAny* aPtr);
 private:
 	void Clocks(TBool a44k);
@@ -129,6 +146,7 @@ private:
 	void CodecInit();
 	void ApplyVolume();
 	void Run();
+	void Mic(TBool aOn);
 	void AnalogWrite(TUint aReg, TUint8 aVal);
 	TUint8 AnalogRead(TUint aReg);
 	TInt DmaPeriod();											// the period the DMA is transferring now
@@ -136,6 +154,7 @@ private:
 	inline volatile TUint32& Cd(TUint o)	{ return R32(iAudio, KCodec + o); }
 	inline volatile TUint32& Dma(TUint o)	{ return R32(iDma, o); }
 	inline volatile TUint32& Ch(TUint o)	{ return R32(iDma, KDmaChanBase + o); }
+	inline volatile TUint32& RxCh(TUint o)	{ return R32(iDma, 0x100 + KDmaRxChan * 0x40 + o); }
 	inline volatile TUint32& Ccu(TUint o)	{ return R32(KHwBaseCcuPio, o); }
 public:
 	TLinAddr iDma, iAudio, iPrcm;
@@ -160,12 +179,22 @@ public:
 	SFrag iRx[KMaxRxFrags];
 	TInt iRxHead, iRxCount;
 	TBool iRxRunning;
+	TBool iMicOn;
+	TPhysAddr iRxRingPhys;
+	TInt16* iRxRing;											// stereo frames, the microphone in the left one
+	SLli* iRxLli;
+	TInt iRxNextPeriod;											// the first period not taken yet
+	TInt iRxFill;												// bytes in the fragment being filled
+	TInt16 iRxHist[KRxMaxTaps];									// the filter's last inputs, a ring
+	TInt iRxHistPos, iRxPhase;
+	TInt iRxPeak;												// the loudest sample of the recording (the log line at its end)
+	TInt64 iRxFrames;
 	TDynamicDfcQue* iDfcQ;
 	TDfc iDoneDfc, iAmpDfc, iPowerDfc, iRxDfc;
-	NTimer iAmpTimer, iRxTimer;
+	NTimer iAmpTimer;
 	NFastSemaphore iPowerSem;
 	TA64Sound() : iDoneDfc(DoneDfcFn, this, 1), iAmpDfc(AmpDfcFn, this, 2), iPowerDfc(PowerDfcFn, this, 0),
-				  iRxDfc(RxDfcFn, this, 1), iAmpTimer(AmpTimerFn, this), iRxTimer(RxTimerFn, this) {}
+				  iRxDfc(RxDfcFn, this, 1), iAmpTimer(AmpTimerFn, this) {}
 	};
 
 static TA64Sound* TheSound;
@@ -414,6 +443,29 @@ TInt TA64Sound::Init()
 	iLli = (SLli*)ch->LinearAddress();
 	memclr(iRing, KRingMax);
 	memclr(iLli, lliBytes);
+	// the microphone's ring and its LLIs, the same way
+	r = Epoc::AllocPhysicalRam(Kern::RoundToPageSize(KRxRingBytes) + lliBytes, iRxRingPhys);
+	if (r != KErrNone) return r;
+	ch = NULL; r = DPlatChunkHw::New(ch, iRxRingPhys, Kern::RoundToPageSize(KRxRingBytes), EMapAttrSupRw | EMapAttrBufferedNC);
+	if (r != KErrNone) return r;
+	iRxRing = (TInt16*)ch->LinearAddress();
+	const TPhysAddr rxLliPhys = iRxRingPhys + Kern::RoundToPageSize(KRxRingBytes);
+	ch = NULL; r = DPlatChunkHw::New(ch, rxLliPhys, lliBytes, EMapAttrSupRw | EMapAttrFullyBlocking);
+	if (r != KErrNone) return r;
+	iRxLli = (SLli*)ch->LinearAddress();
+	memclr(iRxRing, KRxRingBytes);
+	memclr(iRxLli, lliBytes);
+	for (TUint p = 0; p < KRxPeriods; ++p)
+		{
+		// the DAI RX FIFO (DRQ 15, IO mode, 2-byte, burst 8) -> memory (DRQ 1, linear, 4-byte, burst 8)
+		iRxLli[p].iCfg = (KDrqCodec << 0) | (1u << 5) | (2u << 6) | (1u << 9) |
+						 ((TUint32)KDrqSdram << 16) | (0u << 21) | (2u << 22) | (2u << 25);
+		iRxLli[p].iSrc = KPhysAudio + KDai + KI2sFifoRx;
+		iRxLli[p].iDst = iRxRingPhys + p * KRxPeriodBytes;
+		iRxLli[p].iLen = KRxPeriodBytes;
+		iRxLli[p].iPara = 8;
+		iRxLli[p].iNext = rxLliPhys + ((p + 1) % KRxPeriods) * sizeof(SLli);
+		}
 	const TPhysAddr lliPhys = iRingPhys + KRingMax;
 	for (TUint p = 0; p < KPeriods; ++p)
 		{
@@ -446,6 +498,9 @@ TInt TA64Sound::Init()
 	Ch(KDmaEnable) = 0;
 	Dma(KDmaIrqStat) = 0xFu << (KDmaChan * 4);
 	Dma(KDmaIrqEn) = (Dma(KDmaIrqEn) & ~(0x7u << (KDmaChan * 4))) | (KDmaIrqPkg << (KDmaChan * 4));
+	RxCh(KDmaEnable) = 0;
+	Dma(KDmaIrqStat) = 0xFu << (KDmaRxChan * 4);
+	Dma(KDmaIrqEn) = (Dma(KDmaIrqEn) & ~(0x7u << (KDmaRxChan * 4))) | (KDmaIrqPkg << (KDmaRxChan * 4));
 	_LIT(KSndDfc, "A64Snd DFC");
 	r = Kern::DynamicDfcQCreate(iDfcQ, 26, KSndDfc);
 	if (r != KErrNone) return r;
@@ -603,37 +658,186 @@ void TA64Sound::Isr(TAny* aPtr)
 		s.Dma(KDmaIrqStat) = st;								// write-1-to-clear
 		s.iDoneDfc.Add();
 		}
+	const TUint32 rx = s.Dma(KDmaIrqStat) & (0x7u << (KDmaRxChan * 4));
+	if (rx)
+		{
+		s.Dma(KDmaIrqStat) = rx;
+		s.iRxDfc.Add();
+		}
 	}
 
-// --- the record unit: a timer completes each fragment, zero-filled, after bytes / (rate * 4) seconds --------------
+// --- the record unit: the microphone, 48 kHz in, the asked rate out ------------------------------------------------------------
+// The low-pass filters of the decimation: windowed sinc, 16 taps per output frame, cutoff 0.88 of the output's half rate, Q15 with a
+// gain of exactly 1; symmetric, the first half is stored. Without one, everything above 4 kHz folds into an 8 kHz recording.
+static const TInt16 KFir2[16] = {
+	0, 5, -3, -41, -15, 129, 123, -262, -439, 341, 1123, -105, -2431, -1167, 5881, 13245 };
+static const TInt16 KFir3[24] = {
+	0, 2, 4, 0, -14, -30, -19, 34, 100, 101, -24, -223, -312, -110, 353, 727,
+	545, -343, -1433, -1696, -229, 2967, 6724, 9260 };
+static const TInt16 KFir4[32] = {
+	0, 1, 2, 3, 1, -6, -16, -23, -17, 7, 46, 79, 80, 28, -73, -183,
+	-236, -169, 34, 311, 527, 525, 213, -365, -989, -1323, -1031, 67, 1878, 4020, 5933, 7060 };
+static const TInt16 KFir6[48] = {
+	0, 0, 0, 1, 2, 2, 1, -1, -5, -10, -14, -15, -13, -5, 9, 26,
+	43, 55, 56, 41, 9, -36, -87, -132, -156, -146, -96, -5, 114, 237, 334, 374,
+	330, 191, -35, -316, -597, -810, -884, -756, -389, 218, 1026, 1960, 2914, 3770, 4415, 4764 };
+static const TInt16* FirFor(TInt aStep)
+	{
+	return aStep == 2 ? KFir2 : aStep == 3 ? KFir3 : aStep == 4 ? KFir4 : aStep == 6 ? KFir6 : NULL;
+	}
+
 TInt TA64Sound::RxQueue(TLinAddr aLin, TInt aBytes, TUint aId)
 	{
 	if (iRxCount >= KMaxRxFrags)
 		return KErrNotReady;
-	memclr((TAny*)aLin, aBytes);
 	SFrag& f = iRx[(iRxHead + iRxCount) % KMaxRxFrags];
-	f.iId = aId; f.iBytes = aBytes; f.iEnd = 0;
-	if (iRxCount++ == 0 && iRxRunning)
-		RxArm();
+	f.iId = aId; f.iBytes = aBytes; f.iEnd = 0; f.iLin = aLin;
+	++iRxCount;
 	return KErrNone;
 	}
 
-void TA64Sound::RxArm()
+// the analog and digital path of MIC1 (the registers of the voice call's uplink) up to the AIF1 slot the DAI receives
+void TA64Sound::Mic(TBool aOn)
 	{
-	const SFrag& f = iRx[iRxHead];
-	TInt ms = (TInt)((TInt64)f.iBytes * 1000 / (iRxRate * 4));
-	if (ms < 1) ms = 1;
-	iRxTimer.OneShot(NKern::TimerTicks(ms));
+	if (aOn == iMicOn)
+		return;
+	iMicOn = aOn;
+	if (aOn)
+		{
+		Cd(KCdModClkEna) |= KModAdc;
+		Cd(KCdModRst) |= KModAdc;
+		Cd(KCdAdcVol) = KVol0dB;
+		Cd(KCdAif1AdcVol) = KVol0dB;
+		Cd(KCdAif1Mxr) = KAif1MxrAdcL;							// AIF1 ADC0 left <- ADCL
+		Cd(KCdAif1AdcDat) = KAif1Adc0LEn | KAif1Adc0REn | KAif1Adc0RFromL;	// both halves of the frame = the microphone
+		AnalogWrite(KAnMicBias, (TUint8)(AnalogRead(KAnMicBias) | KMicBiasEn));
+		AnalogWrite(KAnMic1Ctrl, (TUint8)((AnalogRead(KAnMic1Ctrl) & ~0x0Fu) | KMic1AmpEn | KMic1BoostRec));
+		AnalogWrite(KAnAdcMixL, (TUint8)(AnalogRead(KAnAdcMixL) | KAdcMixMic1));
+		AnalogWrite(KAnAdcCtrl, (TUint8)(AnalogRead(KAnAdcCtrl) | KAdcLEn));
+		Cd(KCdAdcDig) |= KAdcEnad;
+		return;
+		}
+	Cd(KCdAif1AdcDat) = 0;
+	Cd(KCdAif1Mxr) = 0;
+#ifdef PHE_MODEM
+	if (VoicePath)
+		return;													// the call keeps the microphone
+#endif
+	Cd(KCdAdcDig) &= ~KAdcEnad;
+	AnalogWrite(KAnAdcCtrl, (TUint8)(AnalogRead(KAnAdcCtrl) & ~KAdcLEn));
+	AnalogWrite(KAnAdcMixL, (TUint8)(AnalogRead(KAnAdcMixL) & ~KAdcMixMic1));
+	AnalogWrite(KAnMic1Ctrl, (TUint8)(AnalogRead(KAnMic1Ctrl) & ~KMic1AmpEn));
+	AnalogWrite(KAnMicBias, (TUint8)(AnalogRead(KAnMicBias) & ~KMicBiasEn));
+	Cd(KCdModClkEna) &= ~KModAdc;
+	Cd(KCdModRst) &= ~KModAdc;
+	}
+
+TInt TA64Sound::RxStart()
+	{
+	if (iRxRunning)
+		return KErrNone;
+	if (iRate != KRxHz)
+		{
+		if (iRunning || iRunPending)
+			return KErrInUse;									// a playback at another rate (never the mixer's) holds the clock
+		const TInt r = SetRate(KRxHz);
+		if (r != KErrNone)
+			return r;
+		}
+	Mic(ETrue);
+	iRxNextPeriod = 0;
+	iRxFill = 0;
+	iRxPhase = 0;
+	iRxHistPos = 0;
+	iRxPeak = 0;
+	iRxFrames = 0;
+	memclr(iRxHist, sizeof(iRxHist));
+	Dai(KI2sFifoCtrl) |= 1u << 24;								// DA_FCTL FRX: flush
+	Dai(KI2sRxCnt) = 0;
+	Dma(KDmaIrqStat) = 0xFu << (KDmaRxChan * 4);
+	RxCh(KDmaLliAddr) = iRxLli[KRxPeriods - 1].iNext;			// = the first LLI
+	RxCh(KDmaEnable) = 1;
+	Dai(KI2sDmaIntCtrl) |= 1u << 3;								// DA_INT RX_DRQ
+	Dai(KI2sCtrl) |= 1u << 1;									// DA_CTL RXEN
+	iRxRunning = ETrue;
+	return KErrNone;
 	}
 
 void TA64Sound::RxStop()
 	{
-	iRxTimer.Cancel();
+	if (iRxRunning)
+		{
+		Dai(KI2sCtrl) &= ~(1u << 1);
+		Dai(KI2sDmaIntCtrl) &= ~(1u << 3);
+		RxCh(KDmaEnable) = 0;
+		Mic(EFalse);
+		ekseam_puts("[EKERN][snd] microphone off: frames="); ekseam_puthex((unsigned)iRxFrames);
+		ekseam_puts(" peak="); ekseam_puthex((unsigned)iRxPeak);
+		}
 	iRxHead = iRxCount = 0;
+	iRxFill = 0;
 	iRxRunning = EFalse;
 	}
 
-void TA64Sound::RxTimerFn(TAny* aPtr)	{ ((TA64Sound*)aPtr)->iRxDfc.Add(); }
+// takes the periods the DMA has finished: filter, decimate, fill the queued fragments, complete the full ones
+void TA64Sound::RxStep()
+	{
+	const TUint32 first = iRxLli[KRxPeriods - 1].iNext;
+	const TUint32 next = RxCh(KDmaLliAddr);						// the address of the package after the current one
+	if (next < first || next >= first + KRxPeriods * sizeof(SLli))
+		return;
+	const TInt now = (TInt)(((next - first) / sizeof(SLli) + KRxPeriods - 1) % KRxPeriods);
+	const TInt step = KRxHz / iRxRate;
+	const TInt16* const fir = FirFor(step);
+	const TInt taps = 16 * step;
+	while (iRxRunning && iRxNextPeriod != now)
+		{
+		const TInt16* in = iRxRing + iRxNextPeriod * KRxPeriodFrames * 2;
+		iRxNextPeriod = (iRxNextPeriod + 1) % KRxPeriods;
+		for (TUint i = 0; i < KRxPeriodFrames && iRxRunning; ++i, in += 2)
+			{
+			TInt v = in[0];
+			if (fir)
+				{
+				iRxHist[iRxHistPos] = (TInt16)v;
+				if (++iRxHistPos >= taps)
+					iRxHistPos = 0;
+				if (++iRxPhase < step)
+					continue;
+				iRxPhase = 0;
+				TInt sum = 1 << 14, a = iRxHistPos, b = iRxHistPos;		// a = the oldest sample, b - 1 = the newest
+				for (TInt k = 0; k < taps / 2; ++k)
+					{
+					if (--b < 0)
+						b = taps - 1;
+					sum += (iRxHist[a] + iRxHist[b]) * fir[k];
+					if (++a >= taps)
+						a = 0;
+					}
+				v = sum >> 15;
+				if (v > 32767) v = 32767;
+				if (v < -32768) v = -32768;
+				}
+			if (!iRxCount)
+				continue;										// no buffer queued: this frame is lost (the LDD reports the overflow)
+			if (v > iRxPeak) iRxPeak = v;
+			if (-v > iRxPeak) iRxPeak = -v;
+			++iRxFrames;
+			const SFrag f = iRx[iRxHead];
+			TInt16* const out = (TInt16*)(f.iLin + iRxFill);
+			out[0] = out[1] = (TInt16)v;
+			iRxFill += 4;
+			if (iRxFill < f.iBytes)
+				continue;
+			// the CPU wrote this buffer; the LDD treats it as the DMA's and discards the cache lines over it: they go to memory first
+			Cache::SyncMemoryBeforeDmaWrite(f.iLin, f.iBytes, EMapAttrCachedMax);
+			iRxHead = (iRxHead + 1) % KMaxRxFrags;
+			--iRxCount;
+			iRxFill = 0;
+			RxComplete(f.iId, f.iBytes);						// the LDD queues the next buffer from here, or stops
+			}
+		}
+	}
 
 // --- the PDD ------------------------------------------------------------------------------------------------------
 class DA64SoundPdd : public DSoundScPdd
@@ -661,6 +865,8 @@ public:
 		caps.iChannels = KSoundStereoChannel;
 		caps.iRates = KSoundRate8000Hz | KSoundRate11025Hz | KSoundRate12000Hz | KSoundRate16000Hz | KSoundRate22050Hz |
 					  KSoundRate24000Hz | KSoundRate32000Hz | KSoundRate44100Hz | KSoundRate48000Hz;
+		if (iUnit != KSoundScTxUnit0)
+			caps.iRates = KSoundRate8000Hz | KSoundRate12000Hz | KSoundRate16000Hz | KSoundRate24000Hz | KSoundRate48000Hz;
 		caps.iEncodings = KSoundEncoding16BitPCM;
 		caps.iDataFormats = KSoundDataFormatInterleaved;
 		caps.iRequestMinSize = 4;
@@ -684,7 +890,10 @@ public:
 			return KErrNotSupported;
 		if (iUnit != KSoundScTxUnit0)
 			{
-			TheSound->iRxRate = KRates[c.iRate];
+			const TInt hz = KRates[c.iRate];
+			if (hz != KRxHz && (KRxHz % hz || !FirFor(KRxHz / hz)))
+				return KErrNotSupported;
+			TheSound->iRxRate = hz;
 			return KErrNone;
 			}
 		const TInt r = TheSound->SetRate(KRates[c.iRate]);
@@ -705,10 +914,10 @@ public:
 		if (iUnit != KSoundScTxUnit0)
 			{
 			TheSound->iRxPdd = this;
-			TheSound->iRxRunning = ETrue;
-			if (TheSound->iRxCount)
-				TheSound->RxArm();
-			return KErrNone;
+			const TInt r = TheSound->RxStart();
+			ekseam_puts("[EKERN][snd] microphone on: rate Hz="); ekseam_puthex((unsigned)TheSound->iRxRate);
+			ekseam_puts(" r="); ekseam_puthex((unsigned)r);
+			return r;
 			}
 		ekseam_puts("[EKERN][snd] StartTransfer\n");
 		TheSound->iTxPdd = this;
@@ -742,13 +951,15 @@ public:
 		{
 		if (iUnit != KSoundScTxUnit0)
 			{
-			// the fragment in flight is reported once, partially filled (with 0 bytes: silence), as the LDD allows
-			// while paused (ID 0); the rest is dropped (the LDD cancels its queue itself)
-			TheSound->iRxTimer.Cancel();
+			// the fragment in flight is reported once, partially filled, as the LDD allows while paused (ID 0); the rest is
+			// dropped (the LDD cancels its queue itself)
 			const TBool inFlight = TheSound->iRxCount > 0;
-			TheSound->iRxHead = TheSound->iRxCount = 0;
+			const TInt bytes = TheSound->iRxFill;
+			if (inFlight && bytes)
+				Cache::SyncMemoryBeforeDmaWrite(TheSound->iRx[TheSound->iRxHead].iLin, bytes, EMapAttrCachedMax);
+			TheSound->RxStop();
 			if (inFlight)
-				Ldd()->RecordCallback(0, KErrNone, 0);
+				Ldd()->RecordCallback(0, KErrNone, bytes);
 			return KErrNone;
 			}
 		TheSound->Pause(ETrue);
@@ -757,7 +968,7 @@ public:
 	virtual TInt ResumeTransfer()
 		{
 		if (iUnit != KSoundScTxUnit0)
-			return KErrNone;
+			return TheSound->RxStart();
 		TheSound->Pause(EFalse);
 		return KErrNone;
 		}
@@ -829,18 +1040,17 @@ void TA64Sound::DoneDfcFn(TAny* aPtr)
 		}
 	}
 
+void TA64Sound::RxComplete(TUint aId, TInt aBytes)
+	{
+	if (iRxPdd)
+		iRxPdd->RxDone(aId, aBytes);
+	}
+
 void TA64Sound::RxDfcFn(TAny* aPtr)
 	{
 	TA64Sound& s = *(TA64Sound*)aPtr;
-	if (!s.iRxRunning || !s.iRxCount)
-		return;
-	const SFrag f = s.iRx[s.iRxHead];
-	s.iRxHead = (s.iRxHead + 1) % KMaxRxFrags;
-	--s.iRxCount;
-	if (s.iRxCount)
-		s.RxArm();
-	if (s.iRxPdd)
-		s.iRxPdd->RxDone(f.iId, f.iBytes);
+	if (s.iRxRunning)
+		s.RxStep();
 	}
 
 class DA64SoundFactory : public DPhysicalDevice
@@ -931,19 +1141,13 @@ static const TUint KCdAif2Clk = 0x080,		// 3.20.5.34 0x280 AIF2_CLK_CTRL
 				   KCdAif2AdcVol = 0x090,	// 3.20.5.38 0x290 AIF2_VOL_CTRL1
 				   KCdAif2DacVol = 0x098,	// 3.20.5.39 0x298 AIF2_VOL_CTRL2
 				   KCdAif3Clk = 0x0C0,		// 3.20.5.42 0x2C0 AIF3_CLK_CTRL
-				   KCdAif3Path = 0x0CC,		// 3.20.5.45 0x2CC AIF3_SGP_CTRL
-				   KCdAdcDig = 0x100,		// 3.20.5.47 0x300 ADC_DIG_CTRL
-				   KCdAdcVol = 0x104;		// 3.20.5.48 0x304 ADC_VOL_CTRL (DAC_DIG_CTRL 3.20.5.53 = KCdDacDig above)
+				   KCdAif3Path = 0x0CC;		// 3.20.5.45 0x2CC AIF3_SGP_CTRL (the ADC's registers: with the microphone's, above)
 // analog (PRCM-bus registers)
 static const TUint KAnEarCtrl0 = 0x03,		// 3.20.5.192 EARPIECE_CTRL0
-				   KAnEarCtrl1 = 0x04,		// 3.20.5.193 EARPIECE_CTRL1
-				   KAnMic1Ctrl = 0x07,		// 3.20.5.196 MIC1_CTRL
-				   KAnAdcMixL = 0x0B,		// 3.20.5.200 L_ADCMIX_SRC
-				   KAnAdcCtrl = 0x0D,		// 3.20.5.202 ADC_CTRL
-				   KAnMicBias = 0x0E;		// 3.20.5.203 HS_MBIAS_CTRL
+				   KAnEarCtrl1 = 0x04;		// 3.20.5.193 EARPIECE_CTRL1
 // field values (manual tables)
 static const TUint KSysAif2ClkEna = 1u << 7, KSysAif2ClkSrcPll = 2u << 4;		// 3.20.5.18 SYSCLK_CTL: AIF2CLK_ENA, AIF2CLK_SRC 1x = pll2_1x
-static const TUint KModAif2 = 1u << 14, KModAif3 = 1u << 13, KModAdc = 1u << 3, KModDac = 1u << 2;	// 3.20.5.19/20 MOD_CLK_ENA / MOD_RST_CTL
+static const TUint KModAif2 = 1u << 14, KModAif3 = 1u << 13, KModDac = 1u << 2;	// 3.20.5.19/20 MOD_CLK_ENA / MOD_RST_CTL
 static const TUint KSrAif2FsMask = 0xFu << 8;									// 3.20.5.21 SYS_SR_CTRL AIF2_FS[11:8], 0000 = 8 kHz
 // 3.20.5.34 AIF2_CLK_CTRL: MSTR_MOD[15] 0 = master; BCLK_DIV[12:9] 1011 = AIF2CLK/96 (24.576 MHz / 96 = 256 kHz);
 // LRCK_DIV[8:6] 001 = 32 (256 kHz / 32 = 8 kHz); WORD_SIZ[5:4] 01 = 16 bit; DATA_FMT[3:2] 11 = DSP; BCLK_INV[14]
@@ -954,16 +1158,14 @@ static const TUint KAif2ClkVoice = (1u << 14) | (11u << 9) | (1u << 6) | (1u << 
 static const TUint KAif2AdcLEn = 1u << 15, KAif2DacLEn = 1u << 15;			// 3.20.5.35/36: ADCL_EN / DACL_ENA (sources 00 = own channel)
 static const TUint KAif2MxrAdcL = 1u << 12, KAif2MxrAdcR = 1u << 8;			// 3.20.5.37: AIF2 ADC L/R mixer <- ADCL / ADCR
 static const TUint KDacMxrAif2L = 1u << 13;									// 3.20.5.56 DAC_MXR_SRC: DAC left mixer <- AIF2 DACL
-static const TUint KVol0dB = 0xA0A0u;										// 3.20.5.38/39/48: 0xA0 = 0 dB per channel
-static const TUint KAdcEnad = 1u << 15, KDacEnda = 1u << 15;				// 3.20.5.47 ENAD / 3.20.5.53 ENDA
+static const TUint KDacEnda = 1u << 15;										// 3.20.5.53 ENDA
 // 3.20.5.45 AIF3_SGP_CTRL: AIF3_ADC_SRC[11:10] 01 = AIF2 ADC left; AIF2_DAC_SRC[9:8] 01 = left from AIF3
 static const TUint KAif3OutAif2AdcL = 1u << 10, KAif2DacLFromAif3 = 1u << 8, KAif3PathMask = 0xFu << 8;
 // 3.20.5.42 AIF3_CLK_CTRL: WORD_SIZ[5:4] 01 = 16 bit, CLOCK_SRC[1:0] 1 = BCLK/LRCK from AIF2
 static const TUint KAif3ClkFromAif2 = (1u << 4) | 1u;
 static const TUint8 KEarSrcDacL = 1u, KEarPaEn = 1u << 7, KEarPaOn = 1u << 6, KEarVolMax = 0x1F;	// 3.20.5.192/193
-static const TUint8 KMic1AmpEn = 1u << 3, KMic1Boost24dB = 1u;				// 3.20.5.196: MIC1AMPEN, MIC1BOOST 001 = 24 dB
+static const TUint8 KMic1Boost24dB = 1u;									// 3.20.5.196: MIC1BOOST 001 = 24 dB
 static const TUint8 KDacAnaL = 1u << 6;										// 3.20.5.199 MIX_DAC_CTRL (KAnMixDac) DACALEN
-static const TUint8 KAdcMixMic1 = 1u << 6, KAdcLEn = 1u << 6, KMicBiasEn = 1u << 7;	// 3.20.5.200 / 202 ADCLEN / 203 MMICBIASEN
 // 3.21.2.1 PB_CFG0 (port B at 0x24): PB4..PB7 function 010 = AIF2_SYNC/BCLK/DOUT/DIN (bits 18:16 .. 30:28)
 // 3.21.2.47 PG_CFG1 (port G CFG1 at 0xDC): PG10..PG13 function 010 = AIF3_SYNC/BCLK/DOUT/DIN (bits 10:8 .. 22:20)
 static void PinFunctions(TUint aCfgOff, TUint aFirstShift, TUint aCount, TUint aFn)
@@ -982,10 +1184,13 @@ void TA64Sound::VoiceRoute(TInt aPath)			// 0 off, 1 earpiece + MIC1, 2 Bluetoot
 	if (VoicePath)								// tear the old path down first (path changes go through off)
 		{
 		AnalogWrite(KAnEarCtrl1, 0);															// earpiece PA off, muted
-		AnalogWrite(KAnAdcCtrl, (TUint8)(AnalogRead(KAnAdcCtrl) & ~KAdcLEn));
-		AnalogWrite(KAnAdcMixL, (TUint8)(AnalogRead(KAnAdcMixL) & ~KAdcMixMic1));
-		AnalogWrite(KAnMicBias, (TUint8)(AnalogRead(KAnMicBias) & ~KMicBiasEn));
-		AnalogWrite(KAnMic1Ctrl, (TUint8)(AnalogRead(KAnMic1Ctrl) & ~KMic1AmpEn));
+		if (!iMicOn)											// a recording keeps the microphone
+			{
+			AnalogWrite(KAnAdcCtrl, (TUint8)(AnalogRead(KAnAdcCtrl) & ~KAdcLEn));
+			AnalogWrite(KAnAdcMixL, (TUint8)(AnalogRead(KAnAdcMixL) & ~KAdcMixMic1));
+			AnalogWrite(KAnMicBias, (TUint8)(AnalogRead(KAnMicBias) & ~KMicBiasEn));
+			AnalogWrite(KAnMic1Ctrl, (TUint8)(AnalogRead(KAnMic1Ctrl) & ~KMic1AmpEn));
+			}
 		Cd(KCdDacMxr) &= ~KDacMxrAif2L;
 		Cd(KCdAif3Path) &= ~KAif3PathMask;
 		Cd(KCdAif3Clk) = 0;
