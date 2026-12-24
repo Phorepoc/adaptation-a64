@@ -243,6 +243,7 @@ extern "C" TBool A64AbCard() __attribute__((weak));	// a64_phlinkglue.cpp (A64_U
 #ifndef A64_LIVE_GUARD_S
 #define A64_LIVE_GUARD_S 60
 #endif
+extern "C" void A64DisplayFlipStats() __attribute__((weak));	// a64_display.cpp
 static inline void BoardTickLate(u64 t)
 	{
 #ifdef A64_EARLY_FLUSH
@@ -261,6 +262,8 @@ static inline void BoardTickLate(u64 t)
 			kputs(k[j]); kputs(b);
 			}
 		kputs("\n");
+		if (A64DisplayFlipStats && t >= 10000)
+			A64DisplayFlipStats();			// the frames posted and the white / black flashes, as the 32-bit monitor
 		}
 	static const char* stop;			// why the trial ends; 0 = running
 	if (!stop)
