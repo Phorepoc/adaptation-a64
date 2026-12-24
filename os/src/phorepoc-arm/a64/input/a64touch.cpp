@@ -77,6 +77,7 @@ private:
 	TInt iKey;			// the soft key (scan code) held by a touch in the bottom bar, 0 = none
 	TInt iErrors;
 	TBool iRecoveredLogged;
+	TBool iFirst;		// the next report is the first one after the chip started: dropped (Poll)
 	TBool iOvl;			// the current touch belongs to the kernel overlay (a64_bars.cpp, golden image)
 	TInt iOx, iOy;		// its last panel position
 	};
@@ -96,7 +97,7 @@ extern "C" void A64TouchSetPollMs(TInt aMs) { PollMs = aMs; }
 
 DA64Touch::DA64Touch()
 	: iTwi(0), iTwiChunk(0), iCcuChunk(0), iTimer(TimerFn, this), iDfc(PollDfc, this, 1), iQue(0), iDown(EFalse),
-	  iX(0), iY(0), iKey(0), iErrors(0), iRecoveredLogged(EFalse), iOvl(EFalse), iOx(0), iOy(0)
+	  iX(0), iY(0), iKey(0), iErrors(0), iRecoveredLogged(EFalse), iFirst(ETrue), iOvl(EFalse), iOx(0), iOy(0)
 	{}
 
 TBool DA64Touch::Wait()
@@ -208,7 +209,7 @@ void DA64Touch::Poll()
 	if (A64TouchSupplyState == 1)
 		return;										// the display init has our supply off: stay off the bus
 	if (A64TouchSupplyState == 2)
-		A64TouchSupplyState = 0;					// back on (the chip restarts by itself, seen 2026-10-27)
+		{ A64TouchSupplyState = 0; iFirst = ETrue; }	// back on (the chip restarts by itself, seen 2026-10-27)
 	TUint8 s = 0;
 	if (Read(0x814E, &s, 1) != KErrNone)
 		{
@@ -225,6 +226,20 @@ void DA64Touch::Poll()
 		{ iRecoveredLogged = ETrue; ekseam_puts("[EKERN][touch] reads recovered after errors="); ekseam_puthex((unsigned)iErrors); }
 	if (!(s & 0x80))
 		return;										// no new data
+	if (iFirst)
+		{
+		// The first report after a start is one the chip had left over: at a warm start it pressed the red key for 50-100 ms.
+		// A finger that really is down reports again 10 ms later.
+		iFirst = EFalse;
+		if (s & 0x0F)
+			{
+			TUint8 q[4] = { 0, 0, 0, 0 };
+			Read(0x8150, q, 4);
+			ekseam_puts("[EKERN][touch] left-over report dropped: y,x="); ekseam_puthex(q[0] | q[1] << 8 | q[2] << 16 | (TUint)q[3] << 24);
+			}
+		Write(0x814E, 0);
+		return;
+		}
 	if (s & 0x0F)
 		{
 		TUint8 p[4];
