@@ -64,6 +64,12 @@ private:
 	void Stop();
 	TInt Read(TUint16 aReg, TUint8* aBuf, TInt aLen);
 	TInt Write(TUint16 aReg, TUint8 aVal);
+#ifdef A64_TOUCH_RST_PORT
+	void Reset();
+#endif
+	void InitBus();
+	void FreeBus();
+	void Report();
 	void Event(TRawEvent::TType aType);
 private:
 	volatile TUint32* iTwi;
@@ -77,7 +83,12 @@ private:
 	TInt iKey;			// the soft key (scan code) held by a touch in the bottom bar, 0 = none
 	TInt iErrors;
 	TBool iRecoveredLogged;
-	TBool iFirst;		// the next report is the first one after the chip started: dropped (Poll)
+	TUint iRow;			// failed polls in a row
+	TUint iFreed;		// times the bus had to be freed
+	TUint iStuck;		// times the clocks did not free it
+	TUint iPolls, iReports, iTouches, iDropped;	// for the state line (Report)
+	TUint8 iLastStatus;
+	TUint32 iNextReport;	// tick count of the next state line
 	TBool iOvl;			// the current touch belongs to the kernel overlay (a64_bars.cpp, golden image)
 	TInt iOx, iOy;		// its last panel position
 	};
@@ -97,7 +108,7 @@ extern "C" void A64TouchSetPollMs(TInt aMs) { PollMs = aMs; }
 
 DA64Touch::DA64Touch()
 	: iTwi(0), iTwiChunk(0), iCcuChunk(0), iTimer(TimerFn, this), iDfc(PollDfc, this, 1), iQue(0), iDown(EFalse),
-	  iX(0), iY(0), iKey(0), iErrors(0), iRecoveredLogged(EFalse), iFirst(ETrue), iOvl(EFalse), iOx(0), iOy(0)
+	  iX(0), iY(0), iKey(0), iErrors(0), iRecoveredLogged(EFalse), iRow(0), iFreed(0), iStuck(0), iPolls(0), iReports(0), iTouches(0), iDropped(0), iLastStatus(0), iNextReport(0), iOvl(EFalse), iOx(0), iOy(0)
 	{}
 
 TBool DA64Touch::Wait()
@@ -161,6 +172,101 @@ TInt DA64Touch::Write(TUint16 aReg, TUint8 aVal)
 	return r;
 	}
 
+void DA64Touch::InitBus()
+	{
+	iTwi[KTwiSrst / 4] = 1;									// soft reset the controller
+	for (TInt i = 0; i < 100000 && (iTwi[KTwiSrst / 4] & 1); ++i) {}
+	iTwi[KTwiCcr / 4] = (5 << 3) | 1;						// 24 MHz / (10 * 6 * 2^2) = 100 kHz
+	iTwi[KTwiEfr / 4] = 0;
+	iTwi[KTwiCntr / 4] = KBusEn;
+	}
+
+// A chip whose transfer was cut (its supply, its reset, a restart of the phone) goes on driving SDA low, waiting for the clocks of
+// the rest of its byte: every transfer after that fails, for as long as the supply is on (2026-12-25, boots 5984 and 5987; freed by
+// hand after 8 clocks). The remedy of the I2C specification (3.1.16): up to 9 clocks until SDA is high, then a STOP. The TWI's line
+// control register drives the lines: bit 0 SDA control on, 1 its level, 2 SCL control on, 3 its level, 4 SDA state, 5 SCL state.
+void DA64Touch::FreeBus()
+	{
+	const TUint KTwiLcr = 0x20;
+	volatile TUint32& lcr = iTwi[KTwiLcr / 4];
+	if (lcr & (1u << 4))
+		return;												// SDA is high: nobody holds the bus
+	TInt n = 0;
+	while (n < 9 && !(lcr & (1u << 4)))
+		{
+		lcr = 0x06; Kern::NanoWait(5000);					// SCL low
+		lcr = 0x0E; Kern::NanoWait(5000);					// SCL high
+		++n;
+		}
+	lcr = 0x06; Kern::NanoWait(5000);						// STOP: SDA rises while SCL is high
+	lcr = 0x05; Kern::NanoWait(5000);
+	lcr = 0x0D; Kern::NanoWait(5000);
+	lcr = 0x0F; Kern::NanoWait(5000);
+	lcr = 0x0A;												// the controller drives the lines again
+	const TUint32 lines = lcr;
+	InitBus();
+	if (!(lines & (1u << 4)))
+		{
+		++iStuck;											// still low: the chip's supply is off (before the display's start), or the chip is gone
+		return;
+		}
+	if (++iFreed <= 8)
+		{
+		ekseam_puts("[EKERN][touch] the chip held the bus, clocks to free it="); ekseam_puthex((unsigned)n);
+		}
+	}
+
+#ifdef A64_TOUCH_RST_PORT
+// The power-on reset (GT9xx datasheet; Linux goodix_reset): INT and RST driven low, RST released while INT is still low
+// (selects the I2C address 0x5D), INT low for 50 ms more, then back to an input. Without it the chip starts by itself or
+// not, depending on how its supply came up. Runs in the poll DFC, on our own queue.
+static void SetPin(volatile TUint32* aCcuPio, TUint aPort, TUint aPin, TUint32 aFunc)
+	{
+	volatile TUint32& cfg = aCcuPio[(0x800 + aPort * 0x24 + (aPin / 8) * 4) / 4];
+	const TUint sh = (aPin % 8) * 4;
+	cfg = (cfg & ~(0xFu << sh)) | (aFunc << sh);
+	}
+
+void DA64Touch::Reset()
+	{
+	volatile TUint32* pio = (volatile TUint32*)iCcuChunk->LinearAddress();
+	volatile TUint32& rst = pio[(0x800 + A64_TOUCH_RST_PORT * 0x24 + 0x10) / 4];
+	volatile TUint32& irq = pio[(0x800 + A64_TOUCH_INT_PORT * 0x24 + 0x10) / 4];
+	rst &= ~(1u << A64_TOUCH_RST_PIN);
+	irq &= ~(1u << A64_TOUCH_INT_PIN);
+	SetPin(pio, A64_TOUCH_RST_PORT, A64_TOUCH_RST_PIN, 1);	// outputs, both low
+	SetPin(pio, A64_TOUCH_INT_PORT, A64_TOUCH_INT_PIN, 1);
+	NKern::Sleep(NKern::TimerTicks(20));
+	rst |= 1u << A64_TOUCH_RST_PIN;
+	NKern::Sleep(NKern::TimerTicks(50));
+	SetPin(pio, A64_TOUCH_INT_PORT, A64_TOUCH_INT_PIN, 0);	// an input: the chip drives it
+	NKern::Sleep(NKern::TimerTicks(100));
+	FreeBus();
+	TUint8 id[4] = { 0, 0, 0, 0 };
+	const TInt r = Read(0x8140, id, 4);						// often still too early: the polls find the chip a moment later
+	FreeBus();
+	ekseam_puts("[EKERN][touch] chip reset, product id read r="); ekseam_puthex((unsigned)r);
+	ekseam_puts("[EKERN][touch]   id="); ekseam_puthex(id[0] | id[1] << 8 | id[2] << 16 | (TUint)id[3] << 24);
+	}
+#endif
+
+// one line every 30 s: whether the chip answers (errors), reports (reports) and sees fingers (touches)
+void DA64Touch::Report()
+	{
+	const TUint32 now = NKern::TickCount();
+	if ((TInt32)(now - iNextReport) < 0)
+		return;
+	iNextReport = now + (TUint32)NKern::TimerTicks(30000);
+	ekseam_puts("[EKERN][touch] state: polls="); ekseam_puthex(iPolls);
+	ekseam_puts("[EKERN][touch]   errors="); ekseam_puthex((unsigned)iErrors);
+	ekseam_puts("[EKERN][touch]   reports="); ekseam_puthex(iReports);
+	ekseam_puts("[EKERN][touch]   touches="); ekseam_puthex(iTouches);
+	ekseam_puts("[EKERN][touch]   dropped="); ekseam_puthex(iDropped);
+	ekseam_puts("[EKERN][touch]   bus freed="); ekseam_puthex(iFreed);
+	ekseam_puts("[EKERN][touch]   bus still low="); ekseam_puthex(iStuck);
+	ekseam_puts("[EKERN][touch]   last status="); ekseam_puthex(iLastStatus);
+	}
+
 TInt DA64Touch::Init()
 	{
 	NKern::ThreadEnterCS();
@@ -178,11 +284,8 @@ TInt DA64Touch::Init()
 	SetPinFunc(ccu, A64_TOUCH_SDA_PORT, A64_TOUCH_SDA_PIN);
 	ccu[KBusRst4 / 4] |= 1u << A64_TOUCH_TWI_BUS_GATE_BIT;	// de-assert the TWI reset
 	ccu[KBusGate3 / 4] |= 1u << A64_TOUCH_TWI_BUS_GATE_BIT;	// the TWI bus clock on
-	iTwi[KTwiSrst / 4] = 1;									// soft reset the controller
-	for (TInt i = 0; i < 100000 && (iTwi[KTwiSrst / 4] & 1); ++i) {}
-	iTwi[KTwiCcr / 4] = (5 << 3) | 1;						// 24 MHz / (10 * 6 * 2^2) = 100 kHz
-	iTwi[KTwiEfr / 4] = 0;
-	iTwi[KTwiCntr / 4] = KBusEn;
+	InitBus();
+	FreeBus();												// a restart may have cut the last system's transfer
 	TUint8 id[4] = { 0, 0, 0, 0 };
 	r = Read(0x8140, id, 4);
 	ekseam_puts("[EKERN][touch] GT9xx product id read r="); ekseam_puthex((unsigned)r);
@@ -206,13 +309,30 @@ void DA64Touch::PollDfc(TAny* aPtr)
 
 void DA64Touch::Poll()
 	{
+	Report();
 	if (A64TouchSupplyState == 1)
 		return;										// the display init has our supply off: stay off the bus
 	if (A64TouchSupplyState == 2)
-		{ A64TouchSupplyState = 0; iFirst = ETrue; }	// back on (the chip restarts by itself, seen 2026-10-27)
+		{
+		A64TouchSupplyState = 0;					// back on
+#ifdef A64_TOUCH_RST_PORT
+		NKern::Sleep(NKern::TimerTicks(20));
+		Reset();
+		return;
+#endif
+		}
 	TUint8 s = 0;
+	++iPolls;
 	if (Read(0x814E, &s, 1) != KErrNone)
 		{
+		FreeBus();
+#ifdef A64_TOUCH_RST_PORT
+		if (++iRow >= 64)									// silent for a second: start the chip again
+			{
+			iRow = 0;
+			Reset();
+			}
+#endif
 		if (++iErrors <= 4 || (iErrors & 0x3FF) == 0)
 			{ ekseam_puts("[EKERN][touch] status read failed, errors="); ekseam_puthex((unsigned)iErrors); }
 		iTwi[KTwiSrst / 4] = 1;							// recover a stuck controller: the soft reset clears the
@@ -224,28 +344,27 @@ void DA64Touch::Poll()
 		}
 	if (iErrors && !iRecoveredLogged)
 		{ iRecoveredLogged = ETrue; ekseam_puts("[EKERN][touch] reads recovered after errors="); ekseam_puthex((unsigned)iErrors); }
+	iRow = 0;
+	iLastStatus = s;
 	if (!(s & 0x80))
 		return;										// no new data
-	if (iFirst)
-		{
-		// The first report after a start is one the chip had left over: at a warm start it pressed the red key for 50-100 ms.
-		// A finger that really is down reports again 10 ms later.
-		iFirst = EFalse;
-		if (s & 0x0F)
-			{
-			TUint8 q[4] = { 0, 0, 0, 0 };
-			Read(0x8150, q, 4);
-			ekseam_puts("[EKERN][touch] left-over report dropped: y,x="); ekseam_puthex(q[0] | q[1] << 8 | q[2] << 16 | (TUint)q[3] << 24);
-			}
-		Write(0x814E, 0);
-		return;
-		}
+	++iReports;
 	if (s & 0x0F)
 		{
 		TUint8 p[4];
 		if (Read(0x8150, p, 4) == KErrNone)
 			{
 			const TInt px = p[0] | p[1] << 8, py = p[2] | p[3] << 8;
+			// At a warm start the chip hands over one report with a place far off the panel (x 0x1340, y 0xf1e7), which pressed
+			// the red key. Nothing off the panel is a finger; everything on it is one, the first report too.
+			if (px > KPanelW || py > KPanelH)
+				{
+				if (++iDropped <= 4)
+					{ ekseam_puts("[EKERN][touch] report off the panel dropped: y,x="); ekseam_puthex((TUint)py << 16 | (TUint)px); }
+				Write(0x814E, 0);
+				return;
+				}
+			++iTouches;
 			// SOFT KEYS (2026-10-07): a touch that STARTS in the panel's bottom bar (below the OS picture, where
 			// a64_display.cpp draws green | Menu | red) is a real key press, held until release -- WSERV's own
 			// repeat gives the long presses (Menu held = the task switcher, as on S^3 phones)
