@@ -82,6 +82,9 @@ _start:
 	// EL1 runs AArch32 (RW=0); no stage 2, no traps of EL1 system registers.
 	mov	x9, #0
 	msr	hcr_el2, x9
+	// VMID 0 on every CPU: TLB entries carry the VMID without stage 2, too, and a broadcast invalidation only reaches
+	// entries with the sender's VMID. The register is UNKNOWN after reset
+	msr	vttbr_el2, xzr
 	// EL1/EL0 may use the physical timer and counter (our tick is CNTP; the timestamp reads CNTPCT)
 	mov	x9, #3			// EL1PCTEN | EL1PCEN
 	msr	cnthctl_el2, x9

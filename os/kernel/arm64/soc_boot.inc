@@ -13,6 +13,8 @@
     .macro  EL2_SETUP
     mov     x1, #(1 << 31)              /* HCR_EL2.RW: EL1 is AArch64; no stage 2, no traps */
     msr     hcr_el2, x1
+    msr     vttbr_el2, xzr              /* VMID 0 on every CPU: TLB entries carry the VMID without stage 2, too, and a
+                                         * broadcast invalidation only reaches entries with the sender's VMID */
     mov     x1, #3                      /* CNTHCTL_EL2: EL1 owns the physical timer + counter */
     msr     cnthctl_el2, x1
     msr     cntvoff_el2, xzr
