@@ -20,6 +20,9 @@
 // PSCI: TF-A on the A64 takes SMC (adaptation-arm64 board/psci.h)
 #define BOARD_PSCI_CONDUIT EPsciSmc
 // the GIC-400's virtualization extensions (adaptation-arm64 hyp/hv_arm64.cpp): GICH, and GICV for a guest
+// Source of the addresses: the public device tree of the A64, node interrupt-controller@1c81000, reg = GICD 0x01c81000,
+// GICC 0x01c82000, GICH 0x01c84000, GICV 0x01c86000 (8 KB each but GICD), maintenance interrupt PPI 9 = INTID 25
+// (arch/arm64/boot/dts/allwinner/sun50i-a64.dtsi, GPL-2.0+ OR MIT, at torvalds/linux 1e80a0367bca; the facts only)
 #define BOARD_GICH_PA 0x01C84000UL
 #define BOARD_GICV_PA 0x01C86000UL
 // the crumb page's VA once the kernel's tables run: a page of the primary I/O region (KBoardMaps below)
