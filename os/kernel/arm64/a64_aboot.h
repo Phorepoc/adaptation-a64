@@ -19,6 +19,9 @@
 #endif
 // PSCI: TF-A on the A64 takes SMC (adaptation-arm64 board/psci.h)
 #define BOARD_PSCI_CONDUIT EPsciSmc
+// the GIC-400's virtualization extensions (adaptation-arm64 hyp/hv_arm64.cpp): GICH, and GICV for a guest
+#define BOARD_GICH_PA 0x01C84000UL
+#define BOARD_GICV_PA 0x01C86000UL
 // the crumb page's VA once the kernel's tables run: a page of the primary I/O region (KBoardMaps below)
 #define A64_CRUMB_KVA (KVA_OFF + 0x3FFFF000UL)
 
@@ -526,6 +529,7 @@ static const SBoardMap KBoardMaps[] =
 	{ PA2VA(0x01F00000UL), 0x01F00000UL, KPageSize, 0 },		// RTC (LastPos)
 	{ PA2VA(0x01F02000UL), 0x01F02000UL, KPageSize, 0 },		// R_PIO (+0xC00; the drivers' KHwBaseRPio)
 	{ PA2VA(0x01C81000UL), 0x01C81000UL, 2 * KPageSize, 0 },	// GICD + GICC
+	{ PA2VA(BOARD_GICH_PA), BOARD_GICH_PA, KPageSize, 0 },	// GICH (virtual machines)
 	{ A64_CRUMB_KVA, A64_CRUMB_PA, KPageSize, 1 },			// the crumb page (RAM)
 	};
 
