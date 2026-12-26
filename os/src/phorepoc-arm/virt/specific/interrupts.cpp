@@ -115,6 +115,13 @@ void SyborgInterrupt::Init1()
 	}
 	Arm::SetIrqHandler((TLinAddr)&SyborgInterrupt::IrqDispatch);
 	Arm::SetFiqHandler((TLinAddr)&SyborgInterrupt::FiqDispatch);
+#ifndef __A64__
+	// The 1 ms tick (PPI 30) is level-triggered. The nanokernel sets the line to edge (ncirq.cpp, 0x28000000) and QEMU
+	// obeys: when MsTimerTick re-arms a deadline that has already passed (it catches up), the line never falls, no new
+	// edge comes and the kernel's clock stands still with every CPU idle.
+	const TUint KGicdIcfgr1 = 0xc04;
+	Reg(KHwBaseGicDist, KGicdIcfgr1) &= ~(3u << 28);
+#endif
 	for (TInt v = KFirstSpi; v < KNumSyborgInts; ++v)
 	{
 		TInt r = NKern::InterruptInit(v - KFirstSpi, NKern::EIrqInit_LevelHigh, v, v);	// virt's SPIs are level
