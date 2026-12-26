@@ -68,7 +68,7 @@ COMPONENTS = {
     "phecam": dict(mmp=os.path.join(OS_ROOT, "src/phecam/phecam.mmp"), defs=(["PHE_CAM_RAW"] if os.environ.get("CAMERA_RAW") == "1" else [])),
     # a minimal CCamera client with a full-screen viewfinder (SSM_TEST=phecamtest): the C0/C1 proof when the S60 test app is not usable
     "phecamtest": dict(mmp=os.path.join(OS_ROOT, "src/phecamtest/phecamtest.mmp"), test=True),
-    "testcameraapp": dict(mmp=os.path.join(OS_ROOT, "src/phecam/testcameraapp.mmp"), rsc_incs=["toolchain/shims/techview_rh"]),
+    "testcameraapp": dict(mmp=os.path.join(OS_ROOT, "src/phecam/testcameraapp.mmp"), test=True, rsc_incs=["toolchain/shims/techview_rh"]),
 }
 
 # the 64-bit builds (lp64_flags): the video engine's C code includes <stdint.h>, which the 32-bit ARM build takes from the
