@@ -48,9 +48,11 @@ static TUsbRing gRing;
 class DUsbEtherPdd : public DEthernet
 	{
 public:
-	DUsbEtherPdd() : iRxDfc(RxDfc, this, Kern::DfcQue0(), 1), iStarted(EFalse) {}
+	DUsbEtherPdd() : iRxDfc(RxDfc, this, Kern::DfcQue0(), 1), iStarted(EFalse), iRefused(EFalse), iRetry(RetryFn, this) {}
 	~DUsbEtherPdd()
 		{
+		iStarted = EFalse;
+		iRetry.Cancel();
 		iRxDfc.Cancel();
 		phe_usb_net_down(0);
 		if (gPdd == this)
@@ -98,7 +100,10 @@ public:
 	virtual TInt ReceiveFrame(TBuf8<KMaxEthernetPacket + 32>& aBuffer, TBool aOkToUse)
 		{
 		if (!aOkToUse)
-			return KErrGeneral;								// the LDD is out of buffers: the frame is dropped
+			{
+			iRefused = ETrue;								// the LDD is out of buffers: RxDfc keeps the frame in the ring
+			return KErrGeneral;
+			}
 		aBuffer.Copy(gRing.iBuf[gRing.iCur], Min((TInt)gRing.iLen[gRing.iCur], aBuffer.MaxLength()));
 		return KErrNone;
 		}
@@ -114,13 +119,25 @@ public:
 			gRing.iCur = gRing.iTail % KRingN;
 			Mk(4, 8, (p.iLdd && p.iStarted) ? "rx frame to the LDD, length" : "rx frame DROPPED (no LDD or not started), length", gRing.iLen[gRing.iCur]);
 			if (p.iLdd && p.iStarted)
+				{
+				p.iRefused = EFalse;
 				p.ReceiveIsr();								// the LDD pulls the frame with ReceiveFrame()
+				if (p.iRefused)
+					{
+					// The LDD queues 40 frames, fewer than one full TCP window: the frame is offered again a millisecond later.
+					p.iRetry.OneShot(NKern::TimerTicks(1));
+					break;
+					}
+				}
 			++gRing.iTail;
 			}
 		}
+	static void RetryFn(TAny* aPtr)							{ ((DUsbEtherPdd*)aPtr)->iRxDfc.Add(); }
 public:
 	TDfc iRxDfc;
 	TBool iStarted;
+	TBool iRefused;											// ReceiveFrame: the LDD had no buffer for the slot iCur
+	NTimer iRetry;
 	};
 
 // on the USB thread (phe_usb_net.c): one received frame, valid until this returns
