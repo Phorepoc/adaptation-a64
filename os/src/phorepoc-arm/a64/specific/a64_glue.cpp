@@ -175,11 +175,22 @@ extern TUint32 ph_a64_r;
 static TUint32 RtcTail[7];
 static volatile TBool RtcTailFrozen;	// stage 9 (a fault): keep the fault's own last line
 #endif
+// The end of the log in memory that a reset keeps (CrumbMap): USB and the card get the log a moment later, so a sudden reset loses its last lines there.
+// KTailBytes behind the crumbs' page (a kernel without this log overwrites only that page): the count of all characters, and from byte 16 on the text,
+// the last character at (count - 1) % (KTailBytes - 16).
+const TUint KTailBytes = 0x2000;
+static volatile TUint8* TailLog;
+static volatile TUint32* TailCount;
 extern "C" void ekseam_board_log(unsigned c)
 	{
 	const TUint n = LogLen;
 	LogBuf[n & KLogMask] = (char)c;
 	LogLen = n + 1;
+	if (TailLog)
+		{
+		TailLog[n % (KTailBytes - 16)] = (TUint8)c;
+		*TailCount = n + 1;
+		}
 #ifdef A64_RTC_TAIL
 	if (ph_a64_r && !RtcTailFrozen)
 		{
@@ -1183,8 +1194,12 @@ static void CrumbMap()
 	// loads stay below 0x50000000, its relocated self sits in the last few MB). NOT base + iTotalRamSize: that excludes
 	// the ROM, which runs from RAM (boot 379 put the page inside Symbian's RAM). Logged for PhoneLab's dump.
 	const TUint32 crumbPhys = (TUint32)Kern::SuperPage().iTotalRamSize > 0x40000000u ? 0xF0000000u : 0x90000000u;
-	if (DPlatChunkHw::New(CrumbChunk, crumbPhys, 0x1000, EMapAttrSupRw | EMapAttrFullyBlocking) == KErrNone)
+	if (DPlatChunkHw::New(CrumbChunk, crumbPhys, 0x1000 + KTailBytes, EMapAttrSupRw | EMapAttrFullyBlocking) == KErrNone)
+		{
 		Crumbs = (volatile TUint32*)CrumbChunk->LinearAddress();
+		TailCount = Crumbs + 0x1000 / 4;
+		TailLog = (volatile TUint8*)Crumbs + 0x1000 + 16;
+		}
 	if (DPlatChunkHw::New(CrumbUsbChunk, 0x01C19000, 0x1000, EMapAttrSupRw | EMapAttrFullyBlocking) == KErrNone)
 		CrumbUsb = (volatile TUint32*)CrumbUsbChunk->LinearAddress();
 	NKern::ThreadLeaveCS();
@@ -1783,7 +1798,12 @@ static void A64MonThreads()
 		TUint64 d = 0;
 		if (s < KSlots) { d = cur - was[s]; was[s] = cur; }
 		else if (freeSlot >= 0) { who[freeSlot] = t; was[freeSlot] = cur; }
-		for (TInt k = 0; k < 3; ++k)
+		// (the idle threads have most of the time on a quiet system: counted here, they kept the 2 ms sampler running for ever, and the phone
+		// never slept longer than one tick)
+		TBool idle = EFalse;
+		for (TInt c = 0; c < NKern::NumberOfCpus() && c < KMaxCpus; ++c)
+			idle = idle || &t->iNThread == TheSubSchedulers[c].iInitialThread;
+		for (TInt k = 0; k < 3 && !idle; ++k)
 			if (d > topd[k])
 				{
 				for (TInt m = 2; m > k; --m) { topd[m] = topd[m - 1]; top[m] = top[m - 1]; }
