@@ -99,6 +99,8 @@ for tu in $TUS; do
   SRC="$B/$tu"
   # R2: DServer::Close cancels a pending accepted-message completion before detaching its sessions (marked-delta copy)
   [ "$tu" = kernel/sipc.cpp ] && SRC="$REPO/tools/kernel/deltas/sipc.cpp"
+  # cancelling a timer waits for an expiry handler that is on its way (marked-delta copy)
+  [ "$tu" = kernel/stimer.cpp ] && SRC="$REPO/tools/kernel/deltas/stimer.cpp"
   # ONLY='kernel/arm/ckernel' = recompile just the TUs whose path contains it (keep every other object as it is)
   [ -n "${ONLY:-}" ] && [ "${tu#*$ONLY}" = "$tu" ] && continue
   # cexec.cia declares the exec dispatch tables via asm(".word %a0" :: "i"(&f)); GCC
