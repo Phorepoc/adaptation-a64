@@ -1604,8 +1604,8 @@ static TBool DisplayUpBody()
 			NKern::Sleep(NKern::TimerTicks(500));
 			}
 		else
-			for (TInt i = 0; i < KPanelW * KPanelH; ++i)		// until the first frame: the background of the start-up picture
-				Fb[i] = 0xFF0B0D10;								// (core os/data/icons/system/qgn_startup_screen.svg)
+			for (TInt i = 0; i < KPanelW * KPanelH; ++i)		// until the first frame: the background of the start-up animation
+				Fb[i] = 0xFF000000;								// (core os/src/phebootanim)
 		}
 
 	// A WARM reboot (every phlink push = SoC reset with the rails up) leaves TCON0 / DSI+D-PHY / DE running with the
