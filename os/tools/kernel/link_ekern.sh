@@ -237,7 +237,9 @@ if [ "$BOARD" = a64 ]; then
   # Open C pipe(): the REAL pipe LDD (entry points renamed, as the x86 build) installed by specific/a64_pipe.cpp
   ccq -k "$B/drivers/pipe/dpipe.cpp" -O2 -fno-function-sections -fno-data-sections "${EXTRA[@]}" "${MED[@]}" -I"$B/drivers/pipe"     -DCreateLogicalDevice=CreateLogicalDevice_pipe -DKernelModuleEntry=KernelModuleEntry_pipe -o .variant-build/dpipe.o
   ccq -k src/phorepoc-arm/a64/specific/a64_pipe.cpp -O2 -fno-function-sections -fno-data-sections "${EXTRA[@]}" "${MED[@]}"     -o .variant-build/a64_pipe.o
-  VAROBJS+=(.variant-build/dpipe.o .variant-build/a64_pipe.o)
+  # the kernel's messages for dmesg
+  ccq -k "${PHOREPOC_CORE:?}/os/src/pheklog/pheklog.cpp" -O2 -fno-function-sections -fno-data-sections "${EXTRA[@]}" -o .variant-build/pheklog.o
+  VAROBJS+=(.variant-build/dpipe.o .variant-build/a64_pipe.o .variant-build/pheklog.o)
   # the volume buttons on the LRADC (src/phorepoc-arm/a64/input/a64keys.cpp)
   ccq -k src/phorepoc-arm/a64/input/a64keys.cpp -O2 -fno-function-sections \
     -fno-data-sections "${EXTRA[@]}" -o .variant-build/a64keys.o
