@@ -720,7 +720,7 @@ static void MapSourceForCapture();
 // While the NGA display channel is open (a64dispchan.cpp) IT owns what the DE shows. The legacy driver keeps writing
 // FB_BASE -- Syborg's DLcdPowerHandler::PowerUpLcd re-programs it on EVERY wake from the display timeout -- and that
 // write used to re-point the DE at the legacy video RAM, which nobody draws into under NGA: backlight on, black panel,
-// until the next composed frame happened to flip back (user, 2026-10-09: "only the backlight turns on on touch").
+// until the next composed frame happened to flip back ("only the backlight turns on on touch").
 static TBool ChannelOwnsDisplay;
 extern "C" void A64DisplayChannelOwns(TBool aOwns) { ChannelOwnsDisplay = aOwns; }
 
@@ -1533,7 +1533,7 @@ static void VblankInit()
 		}
 	// flips are vblank-paced from here on: during the 1 s rate measurement below the window server's first posts
 	// used to take the immediate path (a full UI-channel reprogram mid-scan, three of them right after DISPLAY UP) --
-	// the "flicker when the homescreen shows up" (user, 2026-10-09)
+	// the "flicker when the homescreen shows up"
 	VblankBound = ETrue;
 	VblankMeasuring = ETrue;
 	const TUint32 c0 = VblankCount;
@@ -1737,9 +1737,9 @@ static void DisplayUp(TAny*)
 static TInt BlLevel = 90;		// the bring-up's level
 static TBool BlBlanked;
 // the backlight really OFF (PWM 0): the screensaver's lights-off (HAL EBacklightState = 0, SysAp delta) -- a phone's
-// display off. Any lights-on (unblank) clears it (user, 2026-10-15)
+// display off. Any lights-on (unblank) clears it
 static TBool BlOff;
-// The LED driver's floor (user, 2026-10-15, boot 445): below ~108 of the PWM's 1199 ticks the backlight is OFF (75 was
+// The LED driver's floor: below ~108 of the PWM's 1199 ticks the backlight is OFF (75 was
 // dark, 108 the lowest lit level) -- the whole brightness range starts there, and "blank" (S60's light dimming:
 // still faintly lit, user 2026-10-15) is the floor itself, never 0
 static const TUint32 KBlFloorTicks = 108;

@@ -98,7 +98,7 @@ static const TInt KRxHz = 48000;								// the microphone's rate; 480 frames = 1
 static const TUint KRxPeriods = 16, KRxPeriodFrames = 480, KRxPeriodBytes = KRxPeriodFrames * 4, KRxRingBytes = KRxPeriods * KRxPeriodBytes;
 static const TInt KRxMaxTaps = 96;
 static const TInt KAmpHoldOffMs = 1500;
-// the amp OFF during a stream's digital silence (user, 2026-10-15: hiss with no music -- games keep their stream open and
+// the amp OFF during a stream's digital silence (hiss with no music -- games keep their stream open and
 // write zeros): after the whole ring + this much queued silence the last sound has played; any sound turns it back on
 static const TInt KAmpSilenceMs = 300;
 

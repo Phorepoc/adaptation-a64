@@ -546,7 +546,7 @@ void DPhLink::Received(const TUint8* aData, TInt aLen)
 			i += n;
 			iUpLeft -= n;
 			if (((iUpLen - iUpLeft) & 0xFFFF) == 0 && iUpLeft)
-				{	// a delta shows ONE bar over all its runs ('G' announced the total; user, 2026-10-09)
+				{	// a delta shows ONE bar over all its runs ('G' announced the total)
 				if (iUpPatch && iDeltaTotal)
 					A64BarsProgress("DELTA", iDeltaDone + (iUpLen - iUpLeft), iDeltaTotal);
 				else if (!iUpPatch)

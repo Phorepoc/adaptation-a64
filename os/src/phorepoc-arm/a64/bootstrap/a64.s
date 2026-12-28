@@ -345,7 +345,7 @@ GetRamBanks	ROUT
 ; GetRamMb -- R0 = the RAM Symbian uses, in MB. boot.cmd writes {'PHRM', MB} at KHwRamCfgAddr from the user's boot
 ; config (the SD sector 0x1801); no magic or an unsupported value =
 ; KHwRamSizeMb. Supported: multiples of 256 from 512 to 2816 (0x40000000..0xF0000000 -- the top 256 MB of the 3 GB
-; phone stays outside Symbian: crumbs, later firmware areas; user, 2026-10-12). MMU off (physical read).
+; phone stays outside Symbian: crumbs, later firmware areas). MMU off (physical read).
 ; Modifies R0-R3; no stack needed.
 ;*******************************************************************************
 GetRamMb	ROUT

@@ -233,7 +233,7 @@ static void TopDraw()
 	x += 4 * 8 + 4;
 	Spark(x, 8, 70, 21, CpuHist, KGreen);
 	// "RAM 212M/1G" = used / total (the sparkline is used % too); short forms so "RAM 1023M/2G" still clears the
-	// battery (user, 2026-10-08)
+	// battery
 	x = 270;
 	p = PutStr(b, "RAM ");
 	{
@@ -241,7 +241,7 @@ static void TopDraw()
 	if (usedKB < 1024 * 1024) { p = PutDec(p, (usedKB + 512) / 1024); p = PutStr(p, "M"); }
 	else { const TUint t = (usedKB * 10 + 512 * 1024) / (1024 * 1024); p = PutDec(p, t / 10); *p++ = '.'; *p++ = (char)('0' + t % 10); p = PutStr(p, "G"); }
 	p = PutStr(p, "/");
-	{	// the total in tenths of a GB: whole GB rounded 2.4 GB down to "2G" on a 3 GB phone (user, 2026-12-10)
+	{	// the total in tenths of a GB: whole GB rounded 2.4 GB down to "2G" on a 3 GB phone
 	const TUint t = (RamTotalKB / 1024 * 10 + 512) / 1024;
 	p = PutDec(p, t / 10); *p++ = '.'; *p++ = (char)('0' + t % 10);
 	}
@@ -250,7 +250,7 @@ static void TopDraw()
 	x += Text(x, 8, b, 3, RamTotalKB && RamFreeKB < RamTotalKB / 10 ? KAmber : KFg) + 8;
 	Spark(x, 8, 70, 21, RamHist, KBlue);
 	// battery: an icon + % (or volts while the gauge is not valid), "+" = charging
-	// right-aligned: the text ends at the panel's edge, the icon 12 px before it (user, 2026-10-08)
+	// right-aligned: the text ends at the panel's edge, the icon 12 px before it
 	p = b;
 	if (BattPct >= 0) { p = PutDec(p, (TUint)BattPct); p = PutStr(p, "%"); }
 	else if (BattMv) { p = PutDec(p, (TUint)BattMv / 1000); *p++ = '.'; p = PutDec(p, (TUint)(BattMv % 1000) / 100); p = PutStr(p, "V"); }
