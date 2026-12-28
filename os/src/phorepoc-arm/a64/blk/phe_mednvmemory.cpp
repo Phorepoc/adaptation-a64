@@ -16,8 +16,7 @@
 *
 * Phorepoc (2026-12-14): the transfer engine (Read / Write / Format / DoSessionEndDfc) is rewritten. The original
 * mishandled every request that is not sector aligned AND longer than ~256 KB (the shared buffer): wrong data written
-* inside the range, endless read loops, "Illegal transfer operation" faults (tests/kernel/nvmemory in the
-* Symbian-ReverseEngineered tree reproduces all three on the unmodified file). The new engine moves a partial head or
+* inside the range, endless read loops, "Illegal transfer operation" faults. The new engine moves a partial head or
 * tail sector as a one-sector step (read-modify-write for writes) and the aligned middle in chunks of at most the
 * shared buffer; every write of client data reads it with ReadRemote right before its WRITE transaction.
 *

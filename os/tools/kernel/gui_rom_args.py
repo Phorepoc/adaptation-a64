@@ -40,7 +40,7 @@ def _closure(roots):
     import re
     by_rom = {}
     for key, comp in C.COMPONENTS.items():
-        if comp.get("alf") and (comp["alf"] == "build" or ALF_LV < int(comp["alf"])):   # ALF=1 only (alf-plan.md)
+        if comp.get("alf") and (comp["alf"] == "build" or ALF_LV < int(comp["alf"])):   # ALF=1 only
             continue
         if ALF_LV >= 2 and (key in ("alfclient", "alfdecoderserverclient", "libegl", "sflibopenvgrefimpl") or key == "goommonitor" or key == "goommonitor_alfnull" and ALF_LV >= 3):
             continue
@@ -81,7 +81,7 @@ def main() -> None:
     if keep is not None:
         print("gui_rom_args: GUI_ROOTS closure = %d components" % len(keep), file=sys.stderr)
     for key, comp in C.COMPONENTS.items():
-        if comp.get("alf") and (comp["alf"] == "build" or ALF_LV < int(comp["alf"])):   # ALF=1 only (alf-plan.md)
+        if comp.get("alf") and (comp["alf"] == "build" or ALF_LV < int(comp["alf"])):   # ALF=1 only
             continue
         if ALF_LV >= 2 and (key in ("alfclient", "alfdecoderserverclient") or key == "goommonitor" or key == "goommonitor_alfnull" and ALF_LV >= 3):
             continue

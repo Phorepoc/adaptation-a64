@@ -163,7 +163,7 @@ static const TInt A64FbInitialMode = 0;		// the driver's initial mode (svpframeb
 #include "svpframebuffer.cpp"
 #undef KConfigLcdDisplayMode
 
-// THE MINIMAL SAFE DISPLAY DRIVER (2026-10-09, user decision): this file alone = the golden image's display -- a
+// THE MINIMAL SAFE DISPLAY DRIVER: this file alone = the golden image's display -- a
 // legacy framebuffer (the window server draws into video RAM, the DE scans it) with no vblank, no flips, no
 // composition. Keep it working: it is the fallback when the NGA layer (a64dispchan.cpp, RDisplayChannel + vblank
 // flips) misbehaves, and the pattern to copy for a first picture on a new board (a register model for Syborg's real

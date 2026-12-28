@@ -1,9 +1,9 @@
 // Copyright The Phorepoc Authors
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-or-later
 
-// OURS (GPU plan G1a): the phone's RDisplayChannel PDD -- the NGA display
+// OURS: the phone's RDisplayChannel PDD -- the NGA display
 // path (OpenWF-C composes, this driver flips the DE to each composed buffer on the panel's vblank). Split out of
-// a64fb.cpp (2026-10-09, user decision): a64fb.cpp stays the MINIMAL SAFE display driver -- the legacy framebuffer
+// a64fb.cpp, which stays the MINIMAL SAFE display driver -- the legacy framebuffer
 // the golden image runs, and the pattern for a first display on a new board; this file is the optional NGA layer
 // on top of it (link_ekern.sh A64_DISPLAY=legacy leaves it out). Uses DLcdPowerHandler's composition RAM + DFC queue.
 

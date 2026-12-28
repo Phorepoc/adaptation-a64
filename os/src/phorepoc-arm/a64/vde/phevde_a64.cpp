@@ -65,7 +65,7 @@ static TInt A64VePowerOn(TUint32& aPll, TUint32& aSram)
 	return locked ? KErrNone : KErrTimedOut;
 	}
 
-// Reprogram PLL_VE while the VE is idle (rung-2 speed experiments, ve-encoder-plan.md section 13): gate VE_CLK, stop the PLL, write the new
+// Reprogram PLL_VE while the VE is idle (rung-2 speed experiments): gate VE_CLK, stop the PLL, write the new
 // factors, start it, wait for lock, ungate. The VE clock is PLL_VE / 1 (VE_CLK divider field 0). Mainline cedrus runs the A64 VE at 402 MHz
 // (clock_mod_rate, cedrus.c variant sun50i_a64) = 24 MHz * 67 / 4 = PLL 0x03004203 | enable.
 static TInt A64VeSetPll(TUint32 aPllValue, TUint32& aPllNow)
@@ -95,7 +95,7 @@ static TInt A64VeSetPll(TUint32 aPllValue, TUint32& aPllNow)
 	return locked ? KErrNone : KErrTimedOut;
 	}
 
-// Read-only diagnostics (rung-2 speed hunt, ve-encoder-plan.md section 14): one word of the CCU, SYSCON or DRAM-controller (MBUS) registers.
+// Read-only diagnostics (rung-2 speed hunt): one word of the CCU, SYSCON or DRAM-controller (MBUS) registers.
 static TInt A64PhysRead(TUint32 aPhys, TUint32& aVal)
 	{
 	const TBool ok = !(aPhys & 3) && ((aPhys >= 0x01C20000 && aPhys < 0x01C20400) || (aPhys >= 0x01C00000 && aPhys < 0x01C00100) ||

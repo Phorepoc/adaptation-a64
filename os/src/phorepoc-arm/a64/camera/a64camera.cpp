@@ -130,7 +130,7 @@ static void Log(const char* aS, TUint32 aV) { ekseam_puts(aS); ekseam_puthex(aV)
 
 #if 1
 // ---------------------------------------------------------------------------------------------------------------
-// C3 (camera-plan.md): the A64 CSI0 capture engine + a minimal OV5640 VGA YUYV set-up, with a boot test that powers
+// C3: the A64 CSI0 capture engine + a minimal OV5640 VGA YUYV set-up, with a boot test that powers
 // the OV5640, programs it, captures frames into physically contiguous RAM and logs the CSI interrupts + the first
 // bytes. TA64Csi is the hardware half the "CameraSc.A64" PDD will own (the PDD itself = the next step).
 //
@@ -225,7 +225,7 @@ void TA64Csi::Isr(TAny* aPtr)
 	}
 
 // OV5640 VGA YUYV, derived from the OV5640 datasheet register descriptions (NOT from Linux's GPL tables).
-// Per register group (the derivation is recorded here and in camera-plan.md "C3"):
+// Per register group:
 //  system   0x3008 SYSTEM CTROL0: bit7 software reset, bit6 software power down -> reset, then configure while
 //           powered down (0x42), stream with 0x02. 0x3103 SC PLL CTRL: bit1 = system clock from the PLL.
 //  pads     0x3017/0x3018 PAD OUTPUT ENABLE 01/02: VSYNC/HREF/PCLK + D[9:0] outputs on (the 8-bit DVP uses D[9:2]).
@@ -323,7 +323,7 @@ static const TUint16 KOv5640Vga[][2] =
 	// sensor. Side effect: the picture is mirrored left-right against the previous image.
 	// boot 927: 0x3821 = 0x06 left the cast unchanged (only mirrored the picture) -> back to no mirror; the phase
 	// question is now tested by ISP window offsets inside one run (FrameDiag variants A-E)
-	// 2026-10-18 research (camera-plan.md): BINNING on with the 2x sub-sampling, as the working driver -- pure skipping from
+	// 2026-10-18 research: BINNING on with the 2x sub-sampling, as the working driver -- pure skipping from
 	// an odd column read the Bayer phase one column over (our R/G swap)
 	{0x3820, 0x41}, {0x3821, 0x01},	// (0x07 = the reference baseline: mirrored + still R/G swapped, boot 1085)
 	// boot 931: the image is nearly grey (mean |U-128|, |V-128| ~ 0x0b), so the "magenta" is a slight +U/+V bias on an
@@ -544,13 +544,13 @@ static void CameraProbe()
 #endif
 
 // ---------------------------------------------------------------------------------------------------------------
-// The real sensor under the 2010 template PDD (camera-plan.md C3 "CameraSc.A64" rung): camerasc.cpp (the PDD,
+// The real sensor under the 2010 template PDD: camerasc.cpp (the PDD,
 // unmodified) creates a DTemplateSensorIf; on the phone that class is THIS one -- the OV5640 + the CSI -- while the
 // fake sensor (camerasc_sensor.cpp, unmodified) is compiled as DTemplateFakeSensorIf (link_ekern.sh -D) and only
 // supplies DSensorIf::SetConfig. One instance (one sensor), so the hardware state is file-static.
 static TA64Csi TheCsi;
 static TBool TheCamPowered;
-// front/back (camera-plan.md): unit 0 = the rear OV5640, unit 1 = the front GC2145 (one at a time: they share the
+// front/back: unit 0 = the rear OV5640, unit 1 = the front GC2145 (one at a time: they share the
 // parallel bus). DA64CameraScPddFactory (below) records the unit being created; the sensor takes it in DoCreate.
 static TInt TheCreatingUnit;
 static TInt TheSensorUnit;
@@ -1325,7 +1325,7 @@ TInt DTemplateSensorIf::Start(TDevCamCaptureMode, TLinAddr aLinAddr, TPhysAddr a
 		Log("[EKERN][cam] PDD: front csi keeps combo ", (TUint32)best); ekseam_puts("\n");
 		}
 #endif
-		// the full field of view (camera-plan.md): the crop off and the datasheet's sub-sampler on (P0:0x99 [7:4] row
+		// the full field of view: the crop off and the datasheet's sub-sampler on (P0:0x99 [7:4] row
 		// ratio, [3:0] column ratio; 1600x1200 / 5 = 320x240). The ratio semantics are not spelled out in the datasheet,
 		// so it is CHECKED: no frame done within 1 s -> back to the centre crop (which boot 964 proved).
 		if (iWidth == 320 && iHeight == 240 && 0)	// boot 971: the sub-sampler is parked while the CSI framing is settled on the centre crop (the boot-964 state)
@@ -1351,7 +1351,7 @@ TInt DTemplateSensorIf::Start(TDevCamCaptureMode, TLinAddr aLinAddr, TPhysAddr a
 	// the sensor's DVP output size = the configured frame (the ISP scaler: 0x3808..0x380B)
 	CciWrite16(0x4c, 0x3008, 0x42);
 #ifdef A64_CAMERA_RAW
-	// 2026-10-18 (camera-plan.md "the reference uses RAW"): Bayer raw8 as Megapixels runs this sensor -- FORMAT CONTROL raw,
+	// 2026-10-18: Bayer raw8 as Megapixels runs this sensor -- FORMAT CONTROL raw,
 	// ISP format mux = ISP RAW, scaler off; the client asks W x H (640x480) and gets W x H raw8 = W bytes per line (half its buffer)
 	{
 	CciWrite16(0x4c, 0x4300, 0x00);
@@ -1371,7 +1371,7 @@ TInt DTemplateSensorIf::Start(TDevCamCaptureMode, TLinAddr aLinAddr, TPhysAddr a
 #endif
 	TheFrames = 0;
 	CciWrite16(0x4c, 0x3008, 0x02);
-	// 2026-10-18 research (camera-plan.md, the working driver's sequence -- formulas, not its tables): AE target thresholds
+	// 2026-10-18 research (the working driver's sequence -- formulas, not its tables): AE target thresholds
 	// from a target luma of 52 (stable range 52*23/25 .. 52*27/25 = 47 .. 56, fast range high*2 / low/2 = 112 / 23), written
 	// AFTER the mode is loaded and streaming, then AEC + AGC switched to auto again (0x3503 bits 0/1 = 0). Ours wrote 0x3503
 	// once while powered down and never set the targets: exposure/gain read back identical in a dim room and in daylight.
@@ -1478,7 +1478,7 @@ public:
 #ifdef A64_CAMERA_FRONT
 		if (aUnit < 0 || aUnit > 1) return KErrNotSupported;
 #else
-		// the front GC2145 is PARKED (user decision 2026-10-17, camera-plan.md "Front GC2145"): unit 1 is refused;
+		// the front GC2145 is PARKED: unit 1 is refused;
 		// A64DEFS=-DA64_CAMERA_FRONT brings it back for work on it
 		if (aUnit != 0) return KErrNotSupported;
 #endif

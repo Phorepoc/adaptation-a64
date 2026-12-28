@@ -1,7 +1,7 @@
 // Copyright The Phorepoc Authors
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-or-later
 
-// phecamsource.cpp -- OURS (camera-plan.md C1). See phecamsource.h.
+// phecamsource.cpp -- OURS. See phecamsource.h.
 #include <hal.h>
 #include <e32math.h>
 #include <f32file.h>
@@ -61,7 +61,7 @@ void CPheCamSource::ConstructL(TInt aUnit)
 	iCam.GetCamConfig(ECamCaptureModeViewFinder, cfgBuf);
 	TCameraConfigV02& cfg = cfgBuf();
 #ifdef PHE_CAM_RAW
-	cfg.iFrameSize.iWidth = KPheCamW * 2;	// raw8: the 640x480 mode carries (2W) x (2H) Bayer = W*2 bytes x 2H lines (camera-plan.md "RAW")
+	cfg.iFrameSize.iWidth = KPheCamW * 2;	// raw8: the 640x480 mode carries (2W) x (2H) Bayer = W*2 bytes x 2H lines
 	cfg.iFrameSize.iHeight = KPheCamH * 2;
 #else
 	cfg.iFrameSize.iWidth = KPheCamW;

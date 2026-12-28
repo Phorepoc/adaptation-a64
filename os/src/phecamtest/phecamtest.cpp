@@ -204,7 +204,7 @@ public:
 			}
 		else if (iFrames == 100)
 			{
-			// camera-plan.md "stills": one 640x480 still through ECam (the plug-in's capture path), saved as a JPEG in
+			// one 640x480 still through ECam (the plug-in's capture path), saved as a JPEG in
 			// C:\Data\Images (where the Photos/media gallery looks); the capture sizes are the sensor's modes, largest
 			// first, so the viewfinder's size is looked up
 			TRAPD(e, iCam->PrepareImageCaptureL(CCamera::EFormatFbsBitmapColor16M, SizeIndex(CCamera::EFormatFbsBitmapColor16M, TSize(480, 640))));
@@ -212,7 +212,7 @@ public:
 			if (e == KErrNone)
 				iCam->CaptureImage();
 			}
-		// front/back (camera-plan.md): after 200 rear frames, the front camera (index 1) when the plug-in offers two; the
+		// front/back: after 200 rear frames, the front camera (index 1) when the plug-in offers two; the
 		// switch runs from a callback (the camera object is not deleted inside its own callback)
 		if (iFrames == 200 && iIndex == 0 && CCamera::CamerasAvailable() > 1 && KTryFront)
 			iSwitch->CallBack();

@@ -173,7 +173,7 @@ if [ "$BOARD" = a64 ]; then
   ccq -k src/phorepoc-arm/a64/display/a64_bars.cpp -O2 -fno-function-sections \
     -fno-data-sections -fno-tree-loop-distribute-patterns "${EXTRA[@]}" "${GOLDEN[@]}" -o .variant-build/a64_bars.o
   VAROBJS+=(.variant-build/a64_bars.o)
-  # The DE2 video overlay (VI plane, de2-overlay-plan.md): the PheDeOv logical device; the register half is in a64_display.cpp
+  # The DE2 video overlay (VI plane): the PheDeOv logical device; the register half is in a64_display.cpp
   ccq -k src/phorepoc-arm/a64/display/a64deov.cpp -O2 -fno-function-sections     -fno-data-sections "${EXTRA[@]}" -o .variant-build/a64deov.o
   VAROBJS+=(.variant-build/a64deov.o)
   # Touch: the GT917S over TWI0, polled (src/phorepoc-arm/a64/input/a64touch.cpp)
@@ -232,7 +232,7 @@ if [ "$BOARD" = a64 ]; then
     -DKernelModuleEntry=KernelModuleEntry_soundsc -o .variant-build/soundldd.o
   ccq -k src/phorepoc-arm/a64/sound/a64sound.cpp -O2 -fno-function-sections \
     -fno-data-sections "${EXTRA[@]}" "${MED[@]}" ${A64DEFS:-} $([ "${MODEM:-0}" = 1 ] && echo -DPHE_MODEM) -o .variant-build/a64sound.o
-  # (MODEM=1: + the voice call route, EG25-G PCM on AIF2 <-> earpiece/MIC1, switched by Comm.A64 unit 3 DTR -- telephony-plan.md 16)
+  # (MODEM=1: + the voice call route, EG25-G PCM on AIF2 <-> earpiece/MIC1, switched by Comm.A64 unit 3 DTR)
   VAROBJS+=(.variant-build/soundldd.o .variant-build/a64sound.o)
   # Open C pipe(): the REAL pipe LDD (entry points renamed, as the x86 build) installed by specific/a64_pipe.cpp
   ccq -k "$B/drivers/pipe/dpipe.cpp" -O2 -fno-function-sections -fno-data-sections "${EXTRA[@]}" "${MED[@]}" -I"$B/drivers/pipe"     -DCreateLogicalDevice=CreateLogicalDevice_pipe -DKernelModuleEntry=KernelModuleEntry_pipe -o .variant-build/dpipe.o
@@ -336,7 +336,7 @@ if [ "$BOARD" = a64 ]; then
   ccq -k src/phorepoc-arm/a64/sensors/a64sensors.cpp -O2 -fno-function-sections \
     -fno-data-sections "${EXTRA[@]}" "${MED[@]}" ${A64DEFS:-} -o .variant-build/a64sensors.o
   VAROBJS+=(.variant-build/a64sensors.o)
-  # camera (camera-plan.md C1-phone + C2): the 2010 shared-chunk camera LDD + the template PDD (fake sensor), unmodified,
+  # camera: the 2010 shared-chunk camera LDD + the template PDD (fake sensor), unmodified,
   # entries renamed as the x86 build (make_ekern.sh), + our board glue (src/phorepoc-arm/a64/camera/a64camera.cpp: installs
   # both; the C2 rails/MCLK/CCI chip-ID probe of the OV5640 + GC2145, A64DEFS=-DA64_NO_CAMERA_PROBE = off)
   CAMD=third_party/symbian2010-camerasc

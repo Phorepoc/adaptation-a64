@@ -6,7 +6,7 @@
 // A64_H3TEST (QEMU orangepi-pc): the H3 model has the same USB1 addresses and SPI numbers but no CCU gates to set and
 // no USB PHY, so only the mapping is done. On the A64: the controllers' bus gates + resets here, then PHY1 through
 // FreeBSD's aw_usbphy.c (unmodified) on the stand-ins of phe_usb_fdt.c, described by phe_usb_board_phy() below.
-// CCU facts (usb-host-plan.md s5, "SETTLED" from the CCU table + DT; not yet read back on the phone):
+// CCU facts ("SETTLED" from the CCU table + DT; not yet read back on the phone):
 //   BUS_CLK_GATING_REG0 0x060: EHCI1 b25, OHCI1 b29;  BUS_SOFT_RST_REG0 0x2C0: the same bits;
 //   USBPHY_CFG_REG 0x0CC: PHY1 reset b1, PHY1 gate b9, OHCI1 12M gate b17.
 // phy_ctrl = 0x01C19400 (shared with the OTG driver's PHY0 use), pmu0 = 0x01C1A800, pmu1 = 0x01C1B800.

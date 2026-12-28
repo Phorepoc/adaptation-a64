@@ -2517,7 +2517,7 @@ extern "C" void ekseam_load_media_drivers()
 	A64MaliInstall();
 	// the Video Engine: phevde, RPheVde (vde/phevde_a64.cpp + ../vde/phevde_ldd.cpp; VDU plan rung V0)
 	A64VdeInstall();
-	// the DE2 video overlay plane: PheDeOv, RPheDeOv (display/a64deov.cpp + a64_display.cpp; de2-overlay-plan.md)
+	// the DE2 video overlay plane: PheDeOv, RPheDeOv (display/a64deov.cpp + a64_display.cpp)
 	A64DeOvInstall();
 	// power plan P5: the SMP idle handler (tick suppression; idle cores can be retired by the governor's core control)
 #ifdef __SMP__

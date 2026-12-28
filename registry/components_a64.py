@@ -27,7 +27,7 @@ COMPONENTS = {
                                   for s in ("hbase", "hmain", "hh8x8", "hcqm", "hhigh", "hmbaffm", "hmbaffh", "hpaff1", "hpaff2", "hpaff3", "hpaff4", "hpaffl") for x in ("h264", "fnv")]),
     # decoded back with the phevdec cores; "PH: venc" lines. SSM_TEST=phevenctest (no ROM data, no extra ROM_TAIL)
     "phevenctest": dict(mmp=os.path.join(OS_ROOT, "src/phevenctest/phevenctest.mmp"), test=True),
-    # OURS (VE encoder rung 2, ve-encoder-plan.md section 11): 640x480 + 1280x720, IDR + 15 P, fixed QP 28 and rate control, decoded back
+    # OURS (VE encoder rung 2): 640x480 + 1280x720, IDR + 15 P, fixed QP 28 and rate control, decoded back
     # with the phevdec cores; "PH: venc2" lines. SSM_TEST=phevenctest2 (no ROM data, no extra ROM_TAIL)
     "phevenctest2": dict(mmp=os.path.join(OS_ROOT, "src/phevenctest2/phevenctest2.mmp"), test=True),
     "phevdetest": dict(mmp=os.path.join(OS_ROOT, "src/phevdetest/phevdetest.mmp"), test=True,
@@ -63,8 +63,8 @@ COMPONENTS = {
     # patent-encumbered): it ships as this repository's Catalogue package (package.conf, recipes/sis.sh)
     "pherecenc": dict(mmp=os.path.join(OS_ROOT, "src/pherecenc/pherecenc.mmp"), device=True,
                       **{"def": os.path.join(OS_ROOT, "src/pherecenc/pherecenc.def")}),
-    # phecam (camera-plan.md C1): the TestCamera plug-in with its pixel source replaced by RDevCameraSc (the 2010 shared-chunk camera driver, built into ekern on x86). Generated
-    # CAMERA_RAW=1: Bayer raw8 + our debayer (camera-plan.md "the reference uses RAW"; kernel side A64DEFS=-DA64_CAMERA_RAW)
+    # phecam: the TestCamera plug-in with its pixel source replaced by RDevCameraSc (the 2010 shared-chunk camera driver, built into ekern on x86). Generated
+    # CAMERA_RAW=1: Bayer raw8 + our debayer (kernel side A64DEFS=-DA64_CAMERA_RAW)
     "phecam": dict(mmp=os.path.join(OS_ROOT, "src/phecam/phecam.mmp"), defs=(["PHE_CAM_RAW"] if os.environ.get("CAMERA_RAW") == "1" else [])),
     # a minimal CCamera client with a full-screen viewfinder (SSM_TEST=phecamtest): the C0/C1 proof when the S60 test app is not usable
     "phecamtest": dict(mmp=os.path.join(OS_ROOT, "src/phecamtest/phecamtest.mmp"), test=True),

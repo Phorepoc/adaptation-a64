@@ -529,7 +529,7 @@ static TInt RunOne(RPheVde& aVe, RChunk& aArena, TUint32 aPhys, const TGen& aGen
 	return KErrNone;
 	}
 
-// ---------------------------------------------------------------- speed variants (ve-encoder-plan.md section 13)
+// ---------------------------------------------------------------- speed variants
 // ME_PARA bits (Bootlin cedrus_regs.h 803-822)
 const TUint32 KMeWbMvDis = 1u << 16, KMeSplitMbDis = 1u << 15, KMeIntra4Dis = 1u << 14, KMeQpixSplitOff = 1u << 21,
 	KMeQpixSmartOff = 1u << 20, KMeImeTimePrio = 1u << 5, KMeQsmtssDis = 1u << 3, KMeQsmtssRefineDis = 1u << 4, KMeMeDis = 1u << 8;

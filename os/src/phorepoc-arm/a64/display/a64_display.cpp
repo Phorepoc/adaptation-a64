@@ -970,7 +970,7 @@ extern "C" void A64DisplayChangeCounts(TUint32* aPosts, TUint32* aPanel)
 
 static volatile TUint32& Gint0() { return *(volatile TUint32*)(ph_a64_io + 0xC004); }
 static volatile TUint32* Mixer() { return (volatile TUint32*)ph_a64_de + 0x100000 / 4; }
-// the DE2 overlay (VI channel, a64deov.cpp; de2-overlay-plan.md): its own armed flag + completion DFC, same vblank
+// the DE2 overlay (VI channel, a64deov.cpp): its own armed flag + completion DFC, same vblank
 static TDfc* OvDfc;
 static volatile TUint32 OvArmed, OvFlipsDone;
 
