@@ -250,6 +250,7 @@ extern "C" TBool A64AbCard() __attribute__((weak));	// a64_phlinkglue.cpp (A64_U
 #define A64_LIVE_GUARD_S 60
 #endif
 extern "C" void A64DisplayFlipStats() __attribute__((weak));	// a64_display.cpp
+extern "C" volatile TUint32 gA64UsbTransfers __attribute__((weak));	// a64_phlinkglue.cpp (A64_USB=1)
 static inline void BoardTickLate(u64 t)
 	{
 #ifdef A64_EARLY_FLUSH
@@ -272,9 +273,13 @@ static inline void BoardTickLate(u64 t)
 			A64DisplayFlipStats();			// the frames posted and the white / black flashes, as the 32-bit monitor
 		}
 	static const char* stop;			// why the trial ends; 0 = running
+	// an upload over the debug link holds the trial's end off until 30 s after its last packet
+	static u32 transfers; static u64 transferT;
+	if (&gA64UsbTransfers && gA64UsbTransfers != transfers) { transfers = gA64UsbTransfers; transferT = t; }
+	const bool uploading = transferT && t - transferT < 30000;
 	if (!stop)
 		{
-		if (t >= A64_SLOTB_MAX_MS && !(A64AbCard && A64AbCard()))		// (a dev card's bench run; an A/B card's slot is the system)
+		if (t >= A64_SLOTB_MAX_MS && !uploading && !(A64AbCard && A64AbCard()))		// (a dev card's bench run; an A/B card's slot is the system)
 			stop = "the slot B trial's time is up";
 		else if (t > A64_IDLE_STALL_MS && t - gA64LastIdle > A64_IDLE_STALL_MS)
 			stop = "no core idled";

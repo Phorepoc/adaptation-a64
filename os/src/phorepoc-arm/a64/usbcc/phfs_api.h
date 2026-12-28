@@ -51,7 +51,7 @@ enum TPhFsOp { EPhFsList = 1, EPhFsRead = 2, EPhFsWrite = 3, EPhFsDelete = 4,
 // the screen recorder's capture (RPhFsCapture): KPhCapW x KPhCapH XRGB8888, rows packed (stride KPhCapW * 4)
 const TInt KPhCapW = 360, KPhCapH = 720;
 _LIT8(KPhFsCaptureInfo, "capture");
-const TInt KPhFsMaxRequest = 4096 + 512;		// payload bytes phlink accepts (a 3 KB write chunk + header + path)
+const TInt KPhFsMaxRequest = 60 * 1024 + 1024;	// payload bytes phlink accepts (a 60 KB write chunk + header + path; caps "fsbig")
 const TInt KPhFsMaxReply = 60 * 1024;			// status + data
 
 class RPhFs : public RBusLogicalChannel

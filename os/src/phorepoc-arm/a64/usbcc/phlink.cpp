@@ -29,6 +29,7 @@ extern "C" TInt A64SlotUploadBegin(TUint aLen, TUint aSum);
 extern "C" TInt A64SlotUploadData(const TUint8* aData, TInt aLen);
 extern "C" TInt A64SlotUploadEnd(TUint* aSum);
 extern "C" void A64UsbLinkUp();
+extern "C" void A64UsbTransfer() __attribute__((weak));	// the arm64 board: bytes of an upload came in (the trial does not end meanwhile)
 extern "C" void A64UsbccVbus(TBool aPresent);	// a64_usbcc.cpp: the VBUS-change path (off the bus, core reset, reconnect)
 
 // Bus epoch (2026-11-19): the USB PIL cancels a request on an endpoint teardown (bus reset, disconnect, interface teardown) and
@@ -78,7 +79,7 @@ extern "C" TInt A64HotStop(TUint8* aBuf, TInt aMax);	// 'H' 0: the hotspots hist
 extern "C" TInt PhFsSubmit(TInt aOp, const TUint8* aData, TInt aLen);
 extern "C" void PhFsInstall();
 extern "C" void PheOtaInstall();		// specific/pheota_ldd.cpp: the OTA update agent's slot writer
-const TInt KFsMaxRequest = 4096 + 512;
+const TInt KFsMaxRequest = 60 * 1024 + 1024;	// = phfs_api.h, KPhFsMaxRequest
 const TInt KBlobMax = 256 * 1024;
 static TUint8 BlobBuf[KBlobMax];
 static TUint8 FsBuf[KFsMaxRequest];
@@ -185,6 +186,7 @@ private:
 	TBool iFsOver;						// ... and it was too big: drained, answered KErrTooBig
 	TDfc iFsDfc;						// a reply is staged in BlobBuf: start sending it
 	TInt iFsReplyLen = 0;				// its length, set by the helper's thread; the blob state is set by iFsDfc only
+	TInt iUpIdlePolls = 0;				// PollDfcFn: polls inside a request with no byte received
 	TBool iFsPending = EFalse;			// a request met a blob still in flight: dispatched when that blob is done
 	TUint iDeltaTotal, iDeltaDone;		// 'G': the bytes the whole delta will send (one progress bar for all runs)
 	DUsbClientController* iCtrl;
@@ -510,6 +512,9 @@ void DPhLink::RxDfc(TAny* aPtr)
 void DPhLink::Received(const TUint8* aData, TInt aLen)
 	{
 	TInt i = 0;
+	iUpIdlePolls = 0;
+	if (A64UsbTransfer && (iUpState == EUpFs || iUpState == EUpData))
+		A64UsbTransfer();
 	while (i < aLen)
 		{
 		if (iUpState == EUpFs)
@@ -642,7 +647,7 @@ void DPhLink::Received(const TUint8* aData, TInt aLen)
 			}
 		else if (c == 'V')
 			{
-			PTr("phlink: V proto="); PTrHex(KProtoVersion); PTr(" caps=shot,live,key,touch,panel,composite,profile,hotspots,threads,delta,fs\n");
+			PTr("phlink: V proto="); PTrHex(KProtoVersion); PTr(" caps=shot,live,key,touch,panel,composite,profile,hotspots,threads,delta,fs,fsbig\n");
 			}
 		else if (c == 'U' || c == 'P' || c == 'W' || c == 'S' || c == 'L' || c == 'K' || c == 'T' || c == 'Q' || c == 'H'
 			|| c == 'X' || c == 'Y' || c == 'Z' || c == 'G' || c == 'F')
@@ -1203,6 +1208,22 @@ void DPhLink::PollTimerFn(TAny* aPtr)
 void DPhLink::PollDfcFn(TAny* aPtr)
 	{
 	DPhLink* self = static_cast<DPhLink*>(aPtr);
+	// A request whose rest never comes ends after 10 s. The log waits while one is received, and every later command was
+	// taken for the missing bytes: the phone looked dead for three hours (2026-12-27, the PC's op ended between a
+	// request's header and its payload).
+	if (self->iUpState == EUpIdle)
+		self->iUpIdlePolls = 0;
+	else if (++self->iUpIdlePolls >= 200)		// 200 x 50 ms
+		{
+		char cut[] = "phlink: request '?' cut short: dropped after 10 s without data\n";
+		cut[17] = (char)self->iCmd;
+		PTr(cut);
+		if (self->iUpState == EUpData)
+			A64BarsProgressEnd();
+		self->iUpState = EUpIdle;
+		self->iUpHdrFill = 0;
+		self->iUpIdlePolls = 0;
+		}
 	self->Kick();
 	// The host side can drop the device while the phone stays Configured: no bus reset, no VBUS change, the IN request
 	// never completes, and Windows lists no device until the cable is replugged (2026-12-18 b5172, 24 min silent). After

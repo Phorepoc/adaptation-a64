@@ -20,6 +20,8 @@ extern "C" void A64BoardReboot();			// a64_aboot.h: SD log flush + PSCI reset
 
 static volatile TBool LinkSeen;
 extern "C" void A64UsbLinkUp() { LinkSeen = ETrue; }
+extern "C" { volatile TUint32 gA64UsbTransfers; }		// uploads' packets so far: a slot B trial does not end while they come (a64_aboot.h)
+extern "C" void A64UsbTransfer() { ++gA64UsbTransfers; }
 extern "C" void A64WatchdogReboot() { A64BoardReboot(); }
 // ---- SLOT B: phlink's upload ('U'), delta patch ('Y' hashes, 'X' patch, 'Z' commit) and rearm ('B') ----
 // The 32-bit a64_glue.cpp's, over a64_sdblk.cpp's A64SdSlotIo (slot B below this kernel's C: window, and the boot-control
