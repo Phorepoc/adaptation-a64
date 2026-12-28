@@ -1172,8 +1172,10 @@ void DA64Usbcc::Ep0IntService()
 
 // ---- the interrupt ----
 
+extern "C" void A64TickStallCheck();		// power/a64_idle.cpp
 void DA64Usbcc::UdcIsr(TAny* aPtr)
 	{
+	A64TickStallCheck();
 	static_cast<DA64Usbcc*>(aPtr)->UdcInterruptService();
 	}
 

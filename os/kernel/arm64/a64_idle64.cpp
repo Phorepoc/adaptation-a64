@@ -194,5 +194,6 @@ extern "C" void A64IdleReport()
 	}
 extern "C" TInt A64CoreRetireRefusals() { return (TInt)Refusals; }
 extern "C" TBool A64CoreRetireReady() { return EFalse; }
+extern "C" void A64TickStallCheck() {}		// (a64_aboot.h BoardTickAp watches the tick here)
 
 #endif

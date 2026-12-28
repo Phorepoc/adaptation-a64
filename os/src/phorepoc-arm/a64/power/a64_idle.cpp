@@ -272,6 +272,8 @@ public:
 	DA64IdleHandler() : DSMPIdleHandler() {}
 protected:
 	TBool DoEnterIdle(TInt aCpuMask, TInt aStage, volatile TAny* aU);
+	void CpusHaveEnteredIdle(TInt aCpuMask, TInt aLastCpu);
+	void DoExitIdle(TIdleExit aExitPoint, TInt aCpuMask, TBool aLastCpu);
 	TBool GetLowPowerMode(TInt aIdleTime, TInt& aLowPowerMode);
 	TBool EnterLowPowerMode(TInt aMode, TInt aCpuMask, TBool aLastCpu);
 	void PostWakeup(TInt aCpuMask, TBool aLastCpu);
@@ -279,17 +281,115 @@ protected:
 
 static DA64IdleHandler* TheHandler;
 
+// Where each core is in the idle protocol, for A64TickStallCheck: 1 entered, 2 all cores idle, 3 mode chosen, 4 WFI of the low power mode, 5 awake,
+// 6 after PostWakeup, 0x10 + TIdleExit = left.
+struct SIdleStage { volatile TUint32 iStage; volatile TUint32 iAt; volatile TUint32 iCtl; volatile TUint32 iAhead; };
+static SIdleStage IdleStage[4];
+static inline void Stage(TUint32 aStage)
+	{
+	SIdleStage& s = IdleStage[NKern::CurrentCpu() & 3];
+	s.iStage = aStage;
+	s.iAt = (TUint32)CntPct();
+	}
+
+void DA64IdleHandler::CpusHaveEnteredIdle(TInt, TInt) { Stage(2); }
+void DA64IdleHandler::DoExitIdle(TIdleExit aExitPoint, TInt, TBool)
+	{
+	Stage(0x10 + (TUint32)aExitPoint);
+	SIdleStage& s = IdleStage[NKern::CurrentCpu() & 3];
+	s.iCtl = CntpCtlPhys();
+	if (s.iCtl & 1)
+		s.iAhead = (TUint32)(CntpCval() - CntPct());
+	}
+
+// The 1 ms tick feeds everything: timers, timeouts, the watchdog's feeding. When it stands still for 3 s while interrupts still come, say once what
+// every core was doing. Called from the USB interrupt (CPU 0).
+extern "C" void A64TickStallCheck()
+	{
+	static TUint32 lastTick, lastAt;
+	static TBool said;
+	const TUint32 tick = NKern::TickCount(), now = (TUint32)CntPct();
+	if (tick != lastTick || !lastAt)
+		{
+		lastTick = tick;
+		lastAt = now | 1;
+		said = EFalse;
+		return;
+		}
+	if (said || now - lastAt < 3 * 24000000u)
+		return;
+	said = ETrue;
+	ekseam_puts("\n[EKERN][stall] the tick stands still at "); ekseam_puthex(tick);
+	ekseam_puts(" idle mask="); ekseam_puthex(TIdleSupport::GetCpusIdleMask());
+	ekseam_puts(" on="); ekseam_puthex(ItsOn); ekseam_puts(" owner="); ekseam_puthex(ItsOwnerMask);
+	ekseam_puts(" n="); ekseam_puthex((TUint32)ItsN); ekseam_puts(" t0-now="); ekseam_puthex((TUint32)ItsT0 - now);
+	ekseam_puts("\n");
+	for (TInt c = 0; c < 4; ++c)
+		{
+		const SIdleStage& s = IdleStage[c];
+		ekseam_puts("[EKERN][stall] cpu "); ekseam_puthex((TUint32)c);
+		ekseam_puts(" stage="); ekseam_puthex(s.iStage); ekseam_puts(" ms ago="); ekseam_puthex((now - s.iAt) / 24000u);
+		ekseam_puts(" tick ctl="); ekseam_puthex(s.iCtl); ekseam_puts(" ahead="); ekseam_puthex(s.iAhead);
+		ekseam_puts(" thread="); ekseam_puthex((TUint32)TheSubSchedulers[c].iCurrentThread);
+		ekseam_puts(" idle thread="); ekseam_puthex((TUint32)TheSubSchedulers[c].iInitialThread);
+		ekseam_puts("\n");
+		}
+	volatile TUint32* gd = (volatile TUint32*)KHwBaseGicDist;
+	ekseam_puts("[EKERN][stall] gic pending="); ekseam_puthex(gd[0x200 / 4]); ekseam_puts(" active="); ekseam_puthex(gd[0x300 / 4]);
+	ekseam_puts(" spi pending="); ekseam_puthex(gd[0x204 / 4]); ekseam_puts(" active="); ekseam_puthex(gd[0x304 / 4]);
+	ekseam_puts("\n");
+	}
+
+// which timer keeps the next expiry under KMinIdleTicks: its callback, counted
+const TInt KNearSlots = 16;
+static TLinAddr NearFn[KNearSlots];
+static TUint32 NearFnN[KNearSlots], NearFnOther, NearSort, NearR0;
+static void NoteNearTimer(TInt aIdleTime)
+	{
+	NTimerQ& q = *(NTimerQ*)NTimerQ::TimerAddress();
+	const TUint32 idx = (q.iMsCount + (TUint32)aIdleTime) & 31;
+	NTimer* p = 0;
+	if (q.iPresent & (1u << idx))
+		{
+		if (!q.iTickQ[idx].iIntQ.IsEmpty()) p = (NTimer*)q.iTickQ[idx].iIntQ.First();
+		else if (!q.iTickQ[idx].iDfcQ.IsEmpty()) p = (NTimer*)q.iTickQ[idx].iDfcQ.First();
+		}
+	if (aIdleTime == 0)
+		++NearR0;
+	if (!p)
+		{
+		++NearSort;			// the 16-tick sort of the holding and ordered queues, no timer that is due
+		return;
+		}
+	const TLinAddr fn = (TLinAddr)p->iFn;
+	for (TInt i = 0; i < KNearSlots; ++i)
+		{
+		if (!NearFn[i])
+			NearFn[i] = fn;
+		if (NearFn[i] == fn)
+			{
+			++NearFnN[i];
+			return;
+			}
+		}
+	++NearFnOther;
+	}
+
 TBool DA64IdleHandler::GetLowPowerMode(TInt aIdleTime, TInt& aLowPowerMode)
 	{
 	// called by the last core to go idle, interrupts off, everyone else waiting: aIdleTime = empty ticks ahead
 	aLowPowerMode = 0;
+	Stage(3);
 #ifdef A64_NO_ITS
 	ItsTicks = 0;
 #else
 	ItsTicks = aIdleTime < KMinIdleTicks ? 0 : (aIdleTime > KMaxIdleTicks ? KMaxIdleTicks : aIdleTime);
 	++ItsRounds;
 	if (aIdleTime < KMinIdleTicks)
+		{
 		++ItsNear;
+		NoteNearTimer(aIdleTime);
+		}
 #endif
 	return ETrue;			// always wait (a nearby tick wakes us in <= 1 ms); EFalse would spin the idle loop
 	}
@@ -328,7 +428,9 @@ TBool DA64IdleHandler::EnterLowPowerMode(TInt /*aMode*/, TInt aCpuMask, TBool /*
 			asm volatile("mrc p15, 0, %0, c14, c3, 1" : "=r"(ItsMissVCtl));	// CNTV_CTL
 			}
 		}
+	Stage(4);
 	TIdleSupport::DoWFI();
+	Stage(5);
 	return ETrue;			// rouse the others after the wake-up (every core leaves together, one sync point later)
 	}
 
@@ -359,10 +461,12 @@ void DA64IdleHandler::PostWakeup(TInt aCpuMask, TBool /*aLastCpu*/)
 		if (now >= ItsT0 + (TUint64)ItsN * TheTickReload)
 			++ItsLate;						// woken at/after the tick that has work (the normal timer wake)
 		}
+	Stage(6);
 	}
 
 TBool DA64IdleHandler::DoEnterIdle(TInt aCpuMask, TInt aStage, volatile TAny* aU)
 	{
+	Stage(1);
 	if (aStage & SCpuIdleHandler::ERetire)
 		{
 		// the kernel has already stopped this core accepting threads and IPIs: take it down (or refuse)
@@ -728,6 +832,8 @@ extern "C" TInt A64IdleStart()
 #endif
 	}
 
+extern "C" { extern TUint32 TheIdleForeignAcks, TheIdleLateIpis; }		// deltas/idlehelper.cia
+
 // the 30 s line (a64_cpufreq.cpp governor summary)
 extern "C" void A64IdleReport()
 	{
@@ -740,12 +846,19 @@ extern "C" void A64IdleReport()
 	ekseam_puts("\n");
 	ekseam_puts("[EKERN][power] idle: its sleeps="); ekseam_puthex(ItsSleeps);
 	ekseam_puts(" ticks skipped="); ekseam_puthex(ItsSkipped);
+	ekseam_puts(" ipi late="); ekseam_puthex(TheIdleLateIpis); ekseam_puts(" put back="); ekseam_puthex(TheIdleForeignAcks);
 	ekseam_puts(" retires="); ekseam_puthex((unsigned)RetireCount);
 	ekseam_puts(" resumes="); ekseam_puthex((unsigned)ResumeCount);
 	ekseam_puts(" refused="); ekseam_puthex((unsigned)Refusals);
 	ekseam_puts(" cpu_off fails="); ekseam_puthex((unsigned)OffFailures);
 	ekseam_puts(" wake us last/max="); ekseam_puthex(LatencyUsLast); ekseam_puts("/"); ekseam_puthex(LatencyUsMax);
 	ekseam_puts("\n");
+	ekseam_puts("[EKERN][power] near timers: due next tick="); ekseam_puthex(NearR0);
+	ekseam_puts(" other="); ekseam_puthex(NearFnOther); ekseam_puts(" sort="); ekseam_puthex(NearSort); ekseam_puts("\n");
+	for (TInt i = 0; i < KNearSlots && NearFn[i]; ++i)
+		{
+		ekseam_puts("[EKERN][power]   near "); ekseam_puthex((unsigned)NearFn[i]); ekseam_puts(" * "); ekseam_puthex(NearFnN[i]); ekseam_puts("\n");
+		}
 	}
 
 extern "C" TInt A64CoreRetireRefusals() { return Refusals; }
@@ -753,6 +866,7 @@ extern "C" TBool A64CoreRetireReady() { return RetireReady; }
 
 #else	// !__SMP__
 extern "C" TInt A64IdleStart() { return KErrNone; }
+extern "C" void A64TickStallCheck() {}
 extern "C" void A64IdleReport() {}
 extern "C" TInt A64CoreRetireRefusals() { return 0; }
 extern "C" TBool A64CoreRetireReady() { return EFalse; }

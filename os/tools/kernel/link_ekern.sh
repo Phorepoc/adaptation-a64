@@ -217,7 +217,7 @@ if [ "$BOARD" = a64 ]; then
       "${EXTRA[@]}" "${IDLEINC[@]}" ${A64DEFS:-} -o .variant-build/a64_idle.o
     ccq -k "$SPW/idlehelper.cpp" -O2 -fno-function-sections -fno-data-sections "${EXTRA[@]}" "${IDLEINC[@]}" \
       -o .variant-build/smp_idlehelper.o
-    ccq -k "$SPW/idlehelper.cia" -O2 -fno-function-sections -fno-data-sections "${EXTRA[@]}" "${IDLEINC[@]}" \
+    ccq -k tools/kernel/deltas/idlehelper.cia -O2 -fno-function-sections -fno-data-sections "${EXTRA[@]}" "${IDLEINC[@]}" \
       -o .variant-build/smp_idlehelper_cia.o
     ccq -k "$SPW/sample_idlehandler/smpidlehandler.cpp" -O2 -fno-function-sections -fno-data-sections \
       "${EXTRA[@]}" "${IDLEINC[@]}" -o .variant-build/smp_idlehandler.o
