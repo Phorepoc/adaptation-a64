@@ -749,13 +749,17 @@ static TPhysAddr SrcLinPhys;
 // a second DPlatChunkHw over the same RAM hangs the phone
 static TLinAddr LegacyLin;
 static TPhysAddr LegacyLinPhys;
+static TInt SrcLinBytes, LegacyLinBytes;		// how much of it is mapped: the picture may grow after the first mapping (A64FbSetSize)
+extern "C" TInt A64FbLegacySize() __attribute__((weak));		// a64fb.cpp
+static inline TInt PictureBytes(TInt aW, TInt aH) { return ((aW * 4 + 63) & ~63) * aH; }
 static void MapSourceForCapture()
 	{
-	if (!SrcPhys || SrcPhys == SrcLinPhys)
+	if (!SrcPhys || (SrcPhys == SrcLinPhys && SrcLinBytes >= PictureBytes(SrcW, SrcH)))
 		return;
 	if (LegacyLin && SrcPhys == LegacyLinPhys)
 		{
 		SrcLin = LegacyLin;
+		SrcLinBytes = LegacyLinBytes;
 		SrcLinPhys = SrcPhys;
 		return;
 		}
@@ -764,15 +768,18 @@ static void MapSourceForCapture()
 		// the source IS this file's buffer (the text shell): reuse its mapping -- a second DPlatChunkHw over the
 		// same RAM hung the phone (twice, 2026-10-08)
 		SrcLin = (TLinAddr)Fb;
+		SrcLinBytes = PictureBytes(KPanelW, KPanelH);
 		SrcLinPhys = Fb ? SrcPhys : 0;
 		return;
 		}
 	NKern::ThreadEnterCS();
 	ekseam_puts("[EKERN][disp] capture map ");
 	ekseam_puthex(SrcPhys);
+	// all of the reserved memory, once: the window server may choose the larger picture later, and there is no second mapping
+	const TInt bytes = Max(PictureBytes(SrcW, SrcH), A64FbLegacySize ? A64FbLegacySize() : 0);
 	// the SAME attributes svpframebuffer.cpp maps this video RAM with (EMapAttrBufferedC): a strongly-ordered
 	// alias of cached RAM (the first attempt) hung the phone
-	const TLinAddr lin = Map(5, SrcPhys & ~0xFFFu, Kern::RoundToPageSize((TInt)(SrcPhys & 0xFFF) + (((SrcW * 4 + 63) & ~63) * SrcH)),
+	const TLinAddr lin = Map(5, SrcPhys & ~0xFFFu, Kern::RoundToPageSize((TInt)(SrcPhys & 0xFFF) + bytes),
 #ifdef A64_FB_CACHED
 		EMapAttrSupRw | EMapAttrCachedMax);		// the legacy video RAM is cached everywhere (PH_FB_CACHED): equal attributes for every alias
 #else
@@ -787,10 +794,10 @@ static void MapSourceForCapture()
 		SrcLinPhys = SrcPhys;
 		LegacyLin = SrcLin;
 		LegacyLinPhys = SrcPhys;
+		SrcLinBytes = LegacyLinBytes = bytes;
 		// The video RAM comes straight from the page allocator and a warm reset (every phlink push) keeps RAM: it still
 		// holds the previous boot's last frame (privacy, and "imprints" under the new image). Black it, once, before the
 		// DE is pointed at it (ProgramSource follows); clean the cache so the scan-out sees it. (bug-backlog.md "Display")
-		const TInt bytes = (((SrcW * 4 + 63) & ~63) * SrcH);
 		memclr((TAny*)SrcLin, bytes);
 		Cache::SyncMemoryBeforeDmaWrite(SrcLin, bytes);
 		ekseam_puts("[EKERN][disp] source video RAM cleared\n");
@@ -870,10 +877,10 @@ static TLinAddr CapMap(TPhysAddr aPhys, TInt aBytes)
 // the linear address of a scan-out buffer (thread context; may wait ~ms for the display thread); 0 = could not
 static TLinAddr ScanoutLin(TPhysAddr aPhys, TInt aBytes)
 	{
-	if (aPhys == SrcLinPhys && SrcLin)
+	if (aPhys == SrcLinPhys && SrcLin && SrcLinBytes >= aBytes)
 		return SrcLin;
 	if (LegacyLin && aPhys == LegacyLinPhys)
-		return LegacyLin;
+		return LegacyLinBytes >= aBytes ? LegacyLin : 0;
 	if (aPhys == FbPhys && Fb)
 		return (TLinAddr)Fb;
 	TLinAddr lin = CapFind(aPhys, aBytes);
@@ -1012,8 +1019,13 @@ extern "C" void A64DisplaySetVblankDfc(TDfc* aDfc) { VblankDfc = aDfc; }
 // address: a closed channel's chunk is unmapped.
 static void SetCaptureLin(TUint32 aPhys, TLinAddr aLin)
 	{
+	TInt bytes = PictureBytes(SrcW, SrcH);
 	if (!aLin && LegacyLin && aPhys == LegacyLinPhys)
+		{
 		aLin = LegacyLin;
+		bytes = LegacyLinBytes;
+		}
+	SrcLinBytes = bytes;
 	SrcLin = aLin;
 	SrcLinPhys = aLin ? aPhys : 0;
 	}
@@ -1064,13 +1076,14 @@ static void FrameSample()
 	const TUint pitch = (TUint)((w * 4 + 63) & ~63);		// the buffers' 64-byte row pitch (ProgramSource)
 	const TPhysAddr phys = Mixer()[(0x3000 + 0x10) / 4];	// OVL_UI_TOP_LADD
 	TLinAddr lin = 0;
-	if (phys == SrcLinPhys && SrcLin)
+	const TInt bytes = (TInt)(pitch * h);
+	if (phys == SrcLinPhys && SrcLin && SrcLinBytes >= bytes)
 		lin = SrcLin;
 	else if (LegacyLin && phys == LegacyLinPhys)
-		lin = LegacyLin;
+		lin = LegacyLinBytes >= bytes ? LegacyLin : 0;
 	else if (phys == FbPhys && Fb)
 		lin = (TLinAddr)Fb;
-	else if (phys && !(lin = CapFind(phys, (TInt)(pitch * h))))
+	else if (phys && !(lin = CapFind(phys, bytes)))
 		{
 		// a buffer not mapped yet: map it, but never churn (more than 4 rotating buffers would remap every frame)
 		static TInt newMaps;
@@ -1080,7 +1093,7 @@ static void FrameSample()
 				ekseam_puts("[EKERN][frame] more than 16 scan-out buffer mappings: the frame log stops sampling new ones\n");
 			return;
 			}
-		lin = CapMap(phys, (TInt)(pitch * h));
+		lin = CapMap(phys, bytes);
 		}
 	if (!lin)
 		return;

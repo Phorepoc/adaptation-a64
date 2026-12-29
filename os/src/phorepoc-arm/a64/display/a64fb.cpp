@@ -210,4 +210,5 @@ static void A64FbSetSize(DLcdPowerHandler* aPanel, TInt aW, TInt aH)
 // flips) misbehaves, and the pattern to copy for a first picture on a new board (a register model for Syborg's real
 // driver + a scan-out of its video RAM). link_ekern.sh A64_DISPLAY=legacy builds only this.
 extern "C" TUint32 A64FbLegacyBase() { return A64FbBase; }
+extern "C" TInt A64FbLegacySize() { return A64FbRamSize; }		// all of it, whatever the size shown
 
