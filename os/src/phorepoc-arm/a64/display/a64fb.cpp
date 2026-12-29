@@ -25,6 +25,15 @@
 #define VIRT_FB_HEIGHT 640
 #endif
 
+// The size of the picture the system draws. The window server chooses it once, before any screen driver asks for it (HAL function
+// EDisplayHalPhoreSize): VIRT_FB (360x640, the display enlarges it), or twice that, shown 1:1 between the two bars.
+// The driver reserves its video RAM and composition buffers once, when it is made: for the larger size (A64FbMade is still false then).
+extern "C" { TInt A64FbW = VIRT_FB_WIDTH, A64FbH = VIRT_FB_HEIGHT; }
+static TBool A64FbMade;
+static TAny* A64FbRam;			// the reserved video RAM
+static TInt A64FbRamSize;
+enum { EDisplayHalPhoreSize = 0x7110 };
+
 extern "C" void A64DisplayStart();
 extern "C" void A64DisplaySetSource(TUint32 aPhys, TInt aW, TInt aH);
 extern "C" void A64DisplaySetBrightness(TInt aPercent);
@@ -49,8 +58,8 @@ static TUint32 A64FbReadReg(TUint32 /*aBase*/, TUint32 aReg)
 	{
 	switch (aReg)
 		{
-		case DLcdPowerHandler::FB_WIDTH:	return VIRT_FB_WIDTH;
-		case DLcdPowerHandler::FB_HEIGHT:	return VIRT_FB_HEIGHT;
+		case DLcdPowerHandler::FB_WIDTH:	return A64FbMade ? A64FbW : 2 * VIRT_FB_WIDTH;
+		case DLcdPowerHandler::FB_HEIGHT:	return A64FbMade ? A64FbH : 2 * VIRT_FB_HEIGHT;
 		case DLcdPowerHandler::FB_BASE:		return A64FbBase;
 		case DLcdPowerHandler::FB_ENABLED:	return A64FbEnabled;
 		default:							return 0;
@@ -63,7 +72,7 @@ static void A64FbWriteReg(TUint32 /*aBase*/, TUint32 aReg, TUint32 aValue)
 		{
 		case DLcdPowerHandler::FB_BASE:
 			A64FbBase = aValue;
-			A64DisplaySetSource(A64FbBase, VIRT_FB_WIDTH, VIRT_FB_HEIGHT);
+			A64DisplaySetSource(A64FbBase, A64FbW, A64FbH);
 			break;
 		case DLcdPowerHandler::FB_ENABLED:
 			A64FbEnabled = aValue != 0;
@@ -84,6 +93,7 @@ static void A64FbWriteReg(TUint32 /*aBase*/, TUint32 aReg, TUint32 aValue)
 // Brightness: the Syborg driver has no backlight, so its HAL handler answers KErrNotSupported. Register ours in
 // front of it (the macro below swaps the function its Kern::AddHalEntry names) and pass everything else through.
 static TInt DoHalFunction(TAny* aPtr, TInt aFunction, TAny* a1, TAny* a2);
+static void A64FbSetSize(DLcdPowerHandler* aPanel, TInt aW, TInt aH);
 static TInt A64FbHal(TAny* aPtr, TInt aFunction, TAny* a1, TAny* a2)
 	{
 	TInt v;
@@ -111,7 +121,7 @@ static TInt A64FbHal(TAny* aPtr, TInt aFunction, TAny* a1, TAny* a2)
 			if (!ekseam_display_memory_handle)
 				return KErrNotSupported;
 			ekseam_dsa_backing_phys = TSyborg::VideoRamPhys();		// the DSA surface = the legacy video RAM (ekern_dsa_glue.cpp)
-			return ekseam_display_memory_handle(0, a1, ((VIRT_FB_WIDTH * 4 + 63) & ~63) * VIRT_FB_HEIGHT);
+			return ekseam_display_memory_handle(0, a1, ((A64FbW * 4 + 63) & ~63) * A64FbH);
 		case EDisplayHalSetState:
 			{
 			static TBool on = ETrue;
@@ -139,6 +149,16 @@ static TInt A64FbHal(TAny* aPtr, TInt aFunction, TAny* a1, TAny* a2)
 		// modes with 2 current, and the two halves of a DSA then name the screen surface differently -- scdv (WSERV's
 		// DSA device) takes the FIRST 32 bpp mode (0), CDirectScreenBitmap the CURRENT one (2), so the app's updates
 		// hit an unregistered surface id (KErrSurfaceNotRegistered, boot 493). The driver starts in mode 0 (below).
+		case EDisplayHalPhoreSize:			// a1: 0 = VIRT_FB, enlarged by the display; 1 = every pixel of the same area
+			{
+			if (!Kern::CurrentThreadHasCapability(ECapabilityWriteDeviceData, __PLATSEC_DIAGNOSTIC_STRING("Checked by Hal function EDisplayHalPhoreSize")))
+				return KErrPermissionDenied;
+			const TInt n = (TInt)(TLinAddr)a1;
+			if (n != 0 && n != 1)
+				return KErrArgument;
+			A64FbSetSize((DLcdPowerHandler*)aPtr, (n + 1) * VIRT_FB_WIDTH, (n + 1) * VIRT_FB_HEIGHT);
+			return KErrNone;
+			}
 		case EDisplayHalModeCount:
 			v = 1;
 			kumemput32(a1, &v, sizeof(v));
@@ -160,8 +180,29 @@ static TSpinLock callbackLock(TSpinLock::EOrderGenericIrqLow3);
 #endif
 static const TInt A64FbInitialMode = 0;		// the driver's initial mode (svpframebuffer.h says 2; see EDisplayHalModeCount)
 #define KConfigLcdDisplayMode A64FbInitialMode
+// the memory is reserved: from here on the driver knows the size that is shown (svpfb_patch.py)
+#define PHFB_SHOWN(w, h) { A64FbMade = ETrue; A64FbRam = pV; A64FbRamSize = iSize; w = A64FbW; h = A64FbH; }
 #include "svpframebuffer.cpp"
 #undef KConfigLcdDisplayMode
+
+static void A64FbSetSize(DLcdPowerHandler* aPanel, TInt aW, TInt aH)
+	{
+	if (aW == A64FbW && aH == A64FbH)
+		return;
+	A64FbW = aW;
+	A64FbH = aH;
+	TVideoInfoV01* infos[2] = { &aPanel->iVideoInfo, &aPanel->iSecureVideoInfo };
+	for (TInt i = 0; i < 2; ++i)
+		{
+		infos[i]->iSizeInPixels.iWidth = aW;
+		infos[i]->iSizeInPixels.iHeight = aH;
+		infos[i]->iOffsetBetweenLines = (aW * 4 + 63) & ~63;
+		}
+	memclr(A64FbRam, A64FbRamSize);		// (what was drawn at the other size)
+	if (A64FbBase)
+		A64DisplaySetSource(A64FbBase, aW, aH);
+	Kern::Printf("[EKERN][disp] picture size %dx%d", aW, aH);
+	}
 
 // THE MINIMAL SAFE DISPLAY DRIVER: this file alone = the golden image's display -- a
 // legacy framebuffer (the window server draws into video RAM, the DE scans it) with no vblank, no flips, no

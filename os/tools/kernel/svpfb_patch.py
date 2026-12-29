@@ -31,7 +31,14 @@ if text.count(OLD2) != 1:
 # (360 px -> 368 px = 1472 bytes): the games written for S60 5.2+ hard-code it and write the screen memory directly
 # (SkyForce Reloaded: UserSvr::ScreenInfo). iSize, iOffsetBetweenLines and the specified-mode info all use it. The QEMU virt
 # board (ramfb, stride width*4) keeps width*4. PHE_A64 = the 64-bit A64 kernel, whose a64_display.cpp scans the same pitch.
-PITCH_DEF = ("#if defined(__A64__) || defined(PHE_A64)\n#define PHFB_PITCH(w) ((((w)*4)+63)&~63)\n#else\n#define PHFB_PITCH(w) ((w)*4)\n#endif\n")
+# TWO PICTURE SIZES: the memory is reserved for the larger one, the screen starts with the size PHFB_SHOWN gives (a64fb.cpp; elsewhere
+# nothing changes). It stands before the video info is filled in, so size and row pitch follow.
+SHOWN_DEF = "#ifndef PHFB_SHOWN\n#define PHFB_SHOWN(w, h)\n#endif\n"
+OLD_SHOWN = "\tiVideoInfo.iSizeInPixels.iWidth  = width;\n"
+if text.count(OLD_SHOWN) != 1:
+    sys.exit(f"svpfb_patch: video info anchor not found once: {OLD_SHOWN!r}")
+text = text.replace(OLD_SHOWN, "\tPHFB_SHOWN(width, height);\n" + OLD_SHOWN)
+PITCH_DEF = SHOWN_DEF + ("#if defined(__A64__) || defined(PHE_A64)\n#define PHFB_PITCH(w) ((((w)*4)+63)&~63)\n#else\n#define PHFB_PITCH(w) ((w)*4)\n#endif\n")
 for old, new in (("iVideoInfo.iSizeInPixels.iWidth*4; //Offset depends on width of framebuffer",
                   "PHFB_PITCH(iVideoInfo.iSizeInPixels.iWidth); //Offset depends on width of framebuffer"),
                  ("iSize = 4*width*height; //*4 as 32bits per pixel", "iSize = PHFB_PITCH(width)*height;"),

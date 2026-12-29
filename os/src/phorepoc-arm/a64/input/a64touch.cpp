@@ -31,8 +31,11 @@ extern "C" void ekseam_puthex(unsigned);
 #ifndef VIRT_FB_HEIGHT
 #define VIRT_FB_HEIGHT 640
 #endif
-const TInt KPanelW = A64_PANEL_W, KPanelH = A64_PANEL_H, KScale = 2;
-const TInt KOffY = (KPanelH - VIRT_FB_HEIGHT * KScale) / 2, KOffX = (KPanelW - VIRT_FB_WIDTH * KScale) / 2;
+const TInt KPanelW = A64_PANEL_W, KPanelH = A64_PANEL_H;
+// the picture covers the same part of the panel at either size (a64fb.cpp A64FbW/A64FbH), only the scale differs
+const TInt KPicW = VIRT_FB_WIDTH * 2, KPicH = VIRT_FB_HEIGHT * 2;
+const TInt KOffY = (KPanelH - KPicH) / 2, KOffX = (KPanelW - KPicW) / 2;
+extern "C" TInt A64FbW, A64FbH;
 
 const TUint32 KCcuPioPhys = 0x01C20000, KTwi0Phys = A64_TOUCH_TWI_PHYS;
 const TUint KBusGate3 = 0x6C, KBusRst4 = 0x2D8;	// CCU offsets
@@ -370,7 +373,7 @@ void DA64Touch::Poll()
 			// repeat gives the long presses (Menu held = the task switcher, as on S^3 phones)
 #ifdef A64_GOLDEN
 			// the kernel overlay (menu / confirm / keyboard) takes a touch that starts on it, and the rest of it
-			if (iOvl || (!iDown && !iKey && py < KOffY + VIRT_FB_HEIGHT * KScale && A64BarsTouch(px, py, 0)))
+			if (iOvl || (!iDown && !iKey && py < KOffY + KPicH && A64BarsTouch(px, py, 0)))
 				{
 				if (iOvl)
 					A64BarsTouch(px, py, 1);
@@ -378,14 +381,14 @@ void DA64Touch::Poll()
 				Write(0x814E, 0);
 				return;
 				}
-			if (!iDown && !iKey && py >= KOffY + VIRT_FB_HEIGHT * KScale && px >= KPanelW / 3 && px < 2 * KPanelW / 3)
+			if (!iDown && !iKey && py >= KOffY + KPicH && px >= KPanelW / 3 && px < 2 * KPanelW / 3)
 				{
 				iKey = KMenuSoftKey;
 				A64BarsMenuKey();
 				ekseam_puts("[EKERN][touch] golden menu key\n");
 				}
 #endif
-			if (!iDown && (iKey || py >= KOffY + VIRT_FB_HEIGHT * KScale))
+			if (!iDown && (iKey || py >= KOffY + KPicH))
 				{
 				if (!iKey)
 					{
@@ -399,9 +402,9 @@ void DA64Touch::Poll()
 				Write(0x814E, 0);
 				return;
 				}
-			TInt x = (px - KOffX) / KScale, y = (py - KOffY) / KScale;
-			x = x < 0 ? 0 : (x >= VIRT_FB_WIDTH ? VIRT_FB_WIDTH - 1 : x);
-			y = y < 0 ? 0 : (y >= VIRT_FB_HEIGHT ? VIRT_FB_HEIGHT - 1 : y);
+			TInt x = (px - KOffX) * A64FbW / KPicW, y = (py - KOffY) * A64FbH / KPicH;
+			x = x < 0 ? 0 : (x >= A64FbW ? A64FbW - 1 : x);
+			y = y < 0 ? 0 : (y >= A64FbH ? A64FbH - 1 : y);
 			const TBool moved = x != iX || y != iY;
 			iX = x; iY = y;
 			if (!iDown)
@@ -465,8 +468,8 @@ static TInt MouseHal(TAny*, TInt aFunction, TAny* a1, TAny*)
 		v().iMouseButtons = 1;
 		v().iOffsetToDisplay.iX = 0;
 		v().iOffsetToDisplay.iY = 0;
-		v().iMouseAreaSize.iWidth = VIRT_FB_WIDTH;
-		v().iMouseAreaSize.iHeight = VIRT_FB_HEIGHT;
+		v().iMouseAreaSize.iWidth = A64FbW;
+		v().iMouseAreaSize.iHeight = A64FbH;
 		Kern::InfoCopy(*(TDes8*)a1, v);
 		return KErrNone;
 		}

@@ -86,6 +86,8 @@ static TUint8 FsBuf[KFsMaxRequest];
 // the OS picture is copied here when a capture starts (r34): the rows are streamed over ~160 ms, and the scan-out buffer is
 // recycled by the compositor meanwhile (a seam in animated content). 368 words = the 64-byte-aligned 360x640 pitch.
 static TUint32 ShotSnap[368 * 640];
+static TUint32 ShotSnapRow[720];
+extern "C" TInt A64FbW, A64FbH;		// a64fb.cpp: the size of the OS picture
 
 // live view state (one link, one viewer): the hash of each tile as last SENT (and acked by the next request), the
 // composed 32-row band being tiled, and the tile coder's scratch
@@ -743,6 +745,7 @@ void DPhLink::Command(TUint32 aA, TUint32 aB)
 		break;
 		}
 	case 'T':
+		// the coordinates are those of a 360x640 screen at either picture size (a64fb.cpp A64FbW/A64FbH), so that a script fits both
 		if (aB & 0x10)
 			{	// panel pixels (720x1440): the bars first (golden overlay, soft key bar), as a finger would hit them
 			TInt px = (TInt)(aA & 0xFFFF), py = (TInt)(aA >> 16);
@@ -781,7 +784,7 @@ void DPhLink::Command(TUint32 aA, TUint32 aB)
 		{
 		const TRawEvent::TType t = aB == 0 ? TRawEvent::EButton1Down : (aB == 1 ? TRawEvent::EPointerMove : TRawEvent::EButton1Up);
 		TRawEvent ev;
-		ev.Set(t, (TInt)(aA & 0xFFFF), (TInt)(aA >> 16), 0);	// Z = 0: see a64touch.cpp
+		ev.Set(t, (TInt)(aA & 0xFFFF) * A64FbW / 360, (TInt)(aA >> 16) * A64FbH / 640, 0);	// Z = 0: see a64touch.cpp
 		A64CpuInputBoost();
 		Kern::AddEvent(ev);
 		if (aB != 1)
@@ -803,14 +806,25 @@ TBool DPhLink::ShotSource(TUint32 aWhich)
 		TLinAddr plin = 0, olin = 0;
 		TInt pw = 0, ph = 0, ow = 0, oh = 0;
 		if (A64DisplayCaptureSource(1, &plin, &pw, &ph) != KErrNone || !plin || pw != 720 || ph != 1440
-			|| A64DisplayCaptureSource(0, &olin, &ow, &oh) != KErrNone || !olin || ow != 360 || oh != 640)
+			|| A64DisplayCaptureSource(0, &olin, &ow, &oh) != KErrNone || !olin || !((ow == 360 && oh == 640) || (ow == 720 && oh == 1280)))
 			return EFalse;
 		iShotPanel = (const TUint32*)plin;
 		lin = olin; w = 360; h = 720;
+		if (ow == 720)
+			{	// the native picture: every second pixel of every second row, laid out as the 360x640 picture is (368 a row)
+			const TInt pitch = Max(A64DisplayCapturePitch(), ow);
+			for (TInt y = 0; y < 640; ++y)
+				{
+				memcpy(ShotSnapRow, (const TUint32*)olin + 2 * y * pitch, sizeof(ShotSnapRow));
+				for (TInt x = 0; x < 360; ++x)
+					ShotSnap[y * 368 + x] = ShotSnapRow[2 * x];
+				}
+			lin = (TLinAddr)ShotSnap;
+			}
 		}
 	else if (A64DisplayCaptureSource((TInt)aWhich, &lin, &w, &h) != KErrNone || !lin || w <= 0 || h <= 0)
 		return EFalse;
-	if (w == 360 && (h == 640 || (aWhich == 2 && h == 720)))
+	if (lin != (TLinAddr)ShotSnap && w == 360 && (h == 640 || (aWhich == 2 && h == 720)))
 		{
 		memcpy(ShotSnap, (const TAny*)lin, sizeof(ShotSnap));
 		lin = (TLinAddr)ShotSnap;

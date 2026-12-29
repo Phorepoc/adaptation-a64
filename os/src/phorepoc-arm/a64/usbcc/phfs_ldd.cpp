@@ -17,6 +17,7 @@ extern "C" TUint8* PhLinkFsReplyBuf(TInt* aMax);		// phlink.cpp: where the reply
 extern "C" void PhLinkFsReplyDone(TInt aLen);
 extern "C" void PhLinkFsFail(TInt aError);				// phlink.cpp: answer the PC with a bare status
 extern "C" TInt A64DisplayCaptureSource(TInt aWhich, TLinAddr* aLin, TInt* aW, TInt* aH);	// a64_display.cpp
+extern "C" TInt A64DisplayCapturePitch();		// pixels a row of the last picture asked for
 extern "C" void A64DisplayChangeCounts(TUint32* aPosts, TUint32* aPanel);
 
 class DPhFsChannel;
@@ -212,7 +213,7 @@ TInt DPhFsChannel::Capture(TAny* aDes, TBool aFull)
 	TInt pw = 0, ph = 0, ow = 0, oh = 0;
 	if (A64DisplayCaptureSource(1, &plin, &pw, &ph) != KErrNone || !plin || pw != 720 || ph != 1440)
 		return KErrNotReady;
-	if (A64DisplayCaptureSource(0, &olin, &ow, &oh) != KErrNone || ow != 360 || oh != 640)
+	if (A64DisplayCaptureSource(0, &olin, &ow, &oh) != KErrNone || !((ow == 360 && oh == 640) || (ow == 720 && oh == 1280)))
 		olin = 0;							// the OS picture has no mapping right now: the panel layer alone
 	DThread* t = &Kern::CurrentThread();
 	if (Kern::ThreadGetDesMaxLength(t, aDes) < KPhCapW * KPhCapH * 4)
@@ -238,6 +239,8 @@ TInt DPhFsChannel::Capture(TAny* aDes, TBool aFull)
 	// the display buffers are not cached: copy whole rows in bursts first (memcpy), compose from the copies
 	const TUint32* panel = (const TUint32*)plin;
 	const TUint32* os = (const TUint32*)olin;
+	const TInt step = ow == 720 ? 2 : 1;					// a native picture (720x1280): every second pixel of every second row
+	const TInt opitch = step == 2 ? Max(A64DisplayCapturePitch(), ow) : 368;
 	TUint32* prow = iCapBand + KCapBand * KPhCapW;			// one panel row
 	TUint32* orow = prow + 720;								// one OS picture row
 	for (TInt row0 = 0; row0 < KPhCapH; row0 += KCapBand)
@@ -255,13 +258,24 @@ TInt DPhFsChannel::Capture(TAny* aDes, TBool aFull)
 			if (haveOs)
 				{	// between the bars the panel layer is see-through (a64_display.cpp StripEnable); only the golden
 					// image's overlay draws there
-				memcpy(d, os + oy * 368, KPhCapW * 4);
+				if (step == 1)
+					memcpy(d, os + oy * opitch, KPhCapW * 4);
+				else
+					{
+					memcpy(prow, os + oy * step * opitch, ow * 4);
+					for (TInt x = 0; x < KPhCapW; ++x)
+						d[x] = prow[x * step];
+					}
 				continue;
 				}
 #endif
-			memcpy(prow, panel + (row * 2) * 720, 720 * 4);
 			if (haveOs)
-				memcpy(orow, os + oy * 368, KPhCapW * 4);
+				{
+				memcpy(prow, os + oy * step * opitch, KPhCapW * step * 4);
+				for (TInt x = 0; x < KPhCapW; ++x)
+					orow[x] = prow[x * step];
+				}
+			memcpy(prow, panel + (row * 2) * 720, 720 * 4);
 			for (TInt x = 0; x < KPhCapW; ++x)
 				{
 				const TUint32 p = prow[x * 2];
