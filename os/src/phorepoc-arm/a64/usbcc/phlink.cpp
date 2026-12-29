@@ -40,6 +40,14 @@ extern "C" void A64UsbccVbus(TBool aPresent);	// a64_usbcc.cpp: the VBUS-change 
 // means every request in flight is gone: the flags are cleared and the command parser restarts.
 static volatile TInt PhLinkBusEpoch;
 extern "C" void A64PhLinkBusLost() { ++PhLinkBusEpoch; }
+// a computer takes what the link sends: something went out in the last 10 s (the log has a line at least every few seconds). A charger, or a computer
+// with nobody at the port, takes nothing
+static volatile TUint32 TakenAt;		// tick | 1; 0 = never
+extern "C" TBool A64PhLinkIsRead()
+	{
+	const TUint32 at = TakenAt;
+	return at && NKern::TickCount() - (at & ~1u) < (TUint32)NKern::TimerTicks(10000);
+	}
 // the delta upload (a64_glue.cpp "DELTA UPLOAD"): 'Y' block hashes, 'X' patch a run, 'Z' commit
 extern "C" TInt A64SlotHashBlocks(TUint aLen, TUint32* aOut, TInt aMax);
 extern "C" TInt A64SlotPatchBegin(TUint aOff, TUint aLen);
@@ -474,6 +482,7 @@ void DPhLink::TxDfc(TAny* aPtr)
 	DPhLink* self = static_cast<DPhLink*>(aPtr);
 	self->iTxBusy = EFalse;
 	++self->iTxDone;
+	TakenAt = NKern::TickCount() | 1;
 	if (self->iTx->iError == KErrNone)
 		{
 		if (self->iTxIsLog)

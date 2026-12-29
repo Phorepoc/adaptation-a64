@@ -1045,6 +1045,7 @@ static TBool FrameAfterWake;
 // the HAL display state went OFF -> ON (a64fb.cpp): the next sampled frame is the woken panel's first. (The display's
 // own resume path runs only after a real power-down; the screensaver's off / on is this HAL state.)
 extern "C" void A64DisplayFrameWake() { FrameAfterWake = ETrue; }
+extern "C" TBool A64PhLinkIsRead() __attribute__((weak));		// phlink.cpp; a kernel without the debug link has none
 const TUint8 KFrameUnknown = 255;
 static TDfc* FrameDfc;
 static void FrameTimerFn(TAny*) { if (FrameDfc) FrameDfc->Add(); }		// ISR context
@@ -1210,11 +1211,13 @@ static void FrameDfcFn(TAny*)
 		ekseam_puts(" sum="); ekseam_puthex(FrameLastSum);
 		ekseam_puts("\n");
 		}
-	if (DisplayReady)
+	// a sample reads 7200 pixels of memory the processor does not cache, 62 times a second: a tenth of a core. Only for a computer that takes the log
+	const TBool sample = DisplayReady && A64PhLinkIsRead && A64PhLinkIsRead();
+	if (sample)
 		FrameSample();
 	// screen off (or not up yet): nothing scans out, so look once a second instead of every frame -- a 16 ms timer
 	// kept CPU 0 from suppressing its tick while the phone slept (24k idle refusals, b5083)
-	FrameTimer.OneShot(NKern::TimerTicks(DisplayReady ? KFrameMs : 1000));
+	FrameTimer.OneShot(NKern::TimerTicks(sample ? KFrameMs : 1000));
 	}
 
 // Show aPhys (aLin: SetCaptureLin). ETrue = the post completes at a vblank (the
