@@ -158,6 +158,23 @@ TUint64 gA64HotThr[KA64HotSlots], gA64HotPc[KA64HotSlots], gA64HotLr[KA64HotSlot
 TUint32 gA64HotHits[KA64HotSlots];
 volatile TUint32 gA64HotSamples, gA64HotIdle, gA64HotLost;
 }
+// memcpy's work is a local function of euser: its lr names memcpy, not the program that copies. memcpy keeps its own return
+// address at the top of the stack, so for a pc and lr close together that word is the caller. The address is asked for
+// first (AT S1E0R): an unmapped one is left alone.
+static inline u64 A64HotCaller(u64 aPc, u64 aLr)
+	{
+	if ((aPc >> 47) || aPc - aLr + 0x800 >= 0x1000)
+		return aLr;
+	u64 sp, par;
+	__asm__ __volatile__("mrs %0, sp_el0" : "=r"(sp));
+	if ((sp & 7) || (sp >> 47))
+		return aLr;
+	__asm__ __volatile__("at s1e0r, %1; isb; mrs %0, par_el1" : "=r"(par) : "r"(sp));
+	if (par & 1)
+		return aLr;
+	const u64 up = *(volatile u64*)sp;
+	return up && !(up >> 47) && !(up & 3) ? up : aLr;
+	}
 static inline void A64HotNote(TSubScheduler& ss, u64 t, u64 aPc, u64 aLr)
 	{
 	if (!gA64HotOn || (t & 1))
@@ -166,6 +183,7 @@ static inline void A64HotNote(TSubScheduler& ss, u64 t, u64 aPc, u64 aLr)
 	if (!nt || ss.iCurrentThread == ss.iInitialThread)
 		{ __atomic_add_fetch(&gA64HotIdle, 1, __ATOMIC_RELAXED); return; }
 	__atomic_add_fetch(&gA64HotSamples, 1, __ATOMIC_RELAXED);
+	aLr = A64HotCaller(aPc, aLr);
 	u64 h = ((aPc >> 2) ^ (aLr * 40503u) ^ (nt >> 4) * 2654435761u) & (KA64HotSlots - 1);
 	for (TInt k = 0; k < 16; ++k, h = (h + 1) & (KA64HotSlots - 1))
 		{

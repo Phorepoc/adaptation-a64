@@ -1676,8 +1676,11 @@ static void MonPcReport(DThread* aTop)
 //   S <samples> <idle samples> <lost (table full)> <period ms>
 //   W <NThread address hex> <process name> / <thread name>        every live thread (to name the X lines)
 //   X <NThread address hex> <user pc hex> <hits hex> <user lr hex>   (the lr names the caller of a leaf, e.g. an Exec stub)
-// The pc is the thread's user pc at its latest kernel entry (the reschedule IPI makes that the sampled moment); a
-// kernel-only thread has no user frame, its pc is noise. The tick core's own thread is sampled without an IPI.
+// The pc is the thread's user pc at its latest kernel entry. The reschedule IPI makes that the sampled moment, so the
+// cores get it BEFORE they are read: read first, a thread that called the kernel after the previous sample showed that
+// call, and a long drawing loop was counted as the system call in front of it. A kernel-only thread has no user frame,
+// its pc is noise. The tick core's own thread is sampled without an IPI.
+const TUint32 KHotSettleUs = 15;			// for the other cores to take the interrupt (1 % of one core while sampling)
 const TInt KHotSlots = 8192;
 static NThread* HotThr[KHotSlots];
 static TUint32 HotPc[KHotSlots], HotLr[KHotSlots], HotHits[KHotSlots];
@@ -1690,7 +1693,17 @@ static void HotFn(TAny*)
 	if (!HotOn)
 		return;
 	const TInt me = NKern::CurrentCpu();
-	for (TInt c = 0; c < NKern::NumberOfCpus() && c < KMaxCpus; ++c)
+	TInt c = 0;
+	for (; c < NKern::NumberOfCpus() && c < KMaxCpus; ++c)
+		{
+		NThread* nt = TheSubSchedulers[c].iCurrentThread;
+		if (c != me && nt && nt != TheSubSchedulers[c].iInitialThread)
+			send_resched_ipi(c);
+		}
+	const TUint64 sent = NKern::Timestamp();
+	const TUint64 settle = (TUint64)NKern::TimestampFrequency() * KHotSettleUs / 1000000u;
+	while (NKern::Timestamp() - sent < settle) {}
+	for (c = 0; c < NKern::NumberOfCpus() && c < KMaxCpus; ++c)
 		{
 		NThread* nt = TheSubSchedulers[c].iCurrentThread;
 		if (!nt || nt == TheSubSchedulers[c].iInitialThread)
@@ -1709,8 +1722,6 @@ static void HotFn(TAny*)
 				}
 			if (k == 16) ++HotLost;
 			}
-		if (c != me)
-			send_resched_ipi(c);
 		}
 	HotTimer.Again(NKern::TimerTicks(2));
 	}
