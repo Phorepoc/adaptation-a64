@@ -106,15 +106,9 @@ static void A64Leds(TUint32 aOn)
 	PioWrite(A64_LED_BLUE_PORT, A64_LED_BLUE_PIN, (aOn & KLedBlue) != 0);
 	}
 
-// The vibration motor (2026-10-28): its switch pin is active high (the motor's supply is always on). Read at boot: the
-// pin unconfigured (function 7). The HWRM vibra plug-in (core src/hwrm/VibraPlugin.cpp) times the pulses.
-static void A64Vibra(TBool aOn)
-	{
-	const TInt irq = NKern::DisableAllInterrupts();
-	PioOutput(A64_VIBRA_PORT, A64_VIBRA_PIN);
-	PioWrite(A64_VIBRA_PORT, A64_VIBRA_PIN, aOn);
-	NKern::RestoreInterrupts(irq);
-	}
+// The vibration motor (its supply is always on; the HWRM vibra plug-in, core src/hwrm/VibraPlugin.cpp, times the pulses)
+// and the LED for programs
+#include "a64_led.h"
 
 // The generic timer must count for every NanoWait / tick: spin a while; a frozen CNTPCT -> red/green blink forever.
 static void A64CheckTimer()
@@ -2295,7 +2289,7 @@ extern "C" int a64wlan_is_probed(void);				// a64wlan_glue.c (the rtw88 probe at
 extern "C" TBool A64WlanEnsureProbed(TInt aTimeoutMs);		// a64wlan.cpp: the chip probe, on demand
 extern "C" void a64wlan_mac_addr(unsigned char out[6]);
 
-TInt DA64PowerHal::PowerHalFunction(TInt aFunction, TAny* a1, TAny*)
+TInt DA64PowerHal::PowerHalFunction(TInt aFunction, TAny* a1, TAny* a2)
 	{
 	if (aFunction == EPowerHalTestBootSequence)
 		return 0;
@@ -2332,6 +2326,8 @@ TInt DA64PowerHal::PowerHalFunction(TInt aFunction, TAny* a1, TAny*)
 		A64Vibra((TLinAddr)a1 != 0);
 		return KErrNone;
 		}
+	if (aFunction == EPhHalPowerLed)
+		return A64LedHal((TInt)(TLinAddr)a1, (TUint32)(TLinAddr)a2);
 	if (aFunction == EPhHalPowerGuardPing)
 		{	// OURS (2026-10-16): the UI-up / liveness ping of the hang guard (UiGuardTripped; sent by the HWRM plug-in)
 		UiGuardPing();

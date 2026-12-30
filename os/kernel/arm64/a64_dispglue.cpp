@@ -68,16 +68,8 @@ static TBool BattChargeFlowing(const TInt* b) { return b[4] > 0; }
 extern "C" void A64AbCommit();
 extern "C" { volatile TUint32 gA64UiPings; volatile TUint32 gA64UiBootGuardS = 180; }
 
-// the vibration motor's switch pin (the board's a64_board_config.h), active high, as a64_glue.cpp's A64Vibra
-static void A64Vibra(TBool aOn)
-	{
-	volatile TUint32* port = (volatile TUint32*)(KHwBaseCcuPio + 0x800 + A64_VIBRA_PORT * 0x24);
-	const TUint sh = (A64_VIBRA_PIN % 8) * 4;
-	const TInt irq = NKern::DisableAllInterrupts();
-	port[A64_VIBRA_PIN / 8] = (port[A64_VIBRA_PIN / 8] & ~(0xFu << sh)) | (1u << sh);
-	port[0x10 / 4] = aOn ? (port[0x10 / 4] | (1u << A64_VIBRA_PIN)) : (port[0x10 / 4] & ~(1u << A64_VIBRA_PIN));
-	NKern::RestoreInterrupts(irq);
-	}
+// the vibration motor and the LED for programs, shared with a64_glue.cpp
+#include "../../src/phorepoc-arm/a64/specific/a64_led.h"
 
 extern "C" TBool A64WlanEnsureProbed(TInt aTimeoutMs) __attribute__((weak));	// wlan/a64wlan.cpp (WiFi builds)
 extern "C" void a64wlan_mac_addr(unsigned char out[6]) __attribute__((weak));
@@ -88,7 +80,7 @@ extern "C" void a64wlan_mac_addr(unsigned char out[6]) __attribute__((weak));
 class DArm64PowerHal : public DPowerHal
 	{
 public:
-	TInt PowerHalFunction(TInt aFunction, TAny* a1, TAny* /*a2*/)
+	TInt PowerHalFunction(TInt aFunction, TAny* a1, TAny* a2)
 		{
 		if (aFunction == EPowerHalTestBootSequence)
 			return 0;
@@ -124,6 +116,8 @@ public:
 			A64Vibra((TLinAddr)a1 != 0);
 			return KErrNone;
 			}
+		if (aFunction == EPhHalPowerLed)
+			return A64LedHal((TInt)(TLinAddr)a1, (TUint32)(TLinAddr)a2);
 		if (aFunction == EPhHalPowerGuardPing)
 			{
 			if (__atomic_add_fetch(&gA64UiPings, 1, __ATOMIC_RELAXED) == 1)
