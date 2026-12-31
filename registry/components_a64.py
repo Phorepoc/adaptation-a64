@@ -65,7 +65,8 @@ COMPONENTS = {
                       **{"def": os.path.join(OS_ROOT, "src/pherecenc/pherecenc.def")}),
     # phecam: the TestCamera plug-in with its pixel source replaced by RDevCameraSc (the 2010 shared-chunk camera driver, built into ekern on x86). Generated
     # CAMERA_RAW=1: Bayer raw8 + our debayer (kernel side A64DEFS=-DA64_CAMERA_RAW)
-    "phecam": dict(mmp=os.path.join(OS_ROOT, "src/phecam/phecam.mmp"), defs=(["PHE_CAM_RAW"] if os.environ.get("CAMERA_RAW") == "1" else [])),
+    # not in images: it shows a moving square where the driver gives nothing, so programs would count a camera that takes no pictures
+    "phecam": dict(mmp=os.path.join(OS_ROOT, "src/phecam/phecam.mmp"), test=True, defs=(["PHE_CAM_RAW"] if os.environ.get("CAMERA_RAW") == "1" else [])),
     # a minimal CCamera client with a full-screen viewfinder (SSM_TEST=phecamtest): the C0/C1 proof when the S60 test app is not usable
     "phecamtest": dict(mmp=os.path.join(OS_ROOT, "src/phecamtest/phecamtest.mmp"), test=True),
     "testcameraapp": dict(mmp=os.path.join(OS_ROOT, "src/phecam/testcameraapp.mmp"), test=True, rsc_incs=["toolchain/shims/techview_rh"]),
