@@ -34,6 +34,9 @@ static u64 gCrumbVa = PA2VA(A64_CRUMB_PA);	// the bootstrap's map (soc_boot.inc:
 // system lives, and right before every SD write (a64_hw.h sd_log_flush, a64_sdblk.cpp) -- no reset may cut a write
 static inline void WdogFeed() { *(volatile u32*)PA2VA(0x01C20CB0UL) = (0xA57u << 1) | 1u; }
 extern "C" void A64WdogFeed() { WdogFeed(); }
+// the bootstrap builds the ROM before the first tick: it restarts the count itself, file by file. Without that the
+// count ran out in the middle of it once the ROM had 2173 images, and the trial went back to slot A without a word
+#define BOARD_BOOT_ALIVE() WdogFeed()
 // the idle handler's skipped ticks (a64_idle64.cpp, tick suppression: CPU 0 slept through them, interrupts off): the
 // tick count moves on by them, as the timer queue does, so the trial watchdog's feed and the CPU-0-stall watch see the
 // time that went by (a64_idle64.cpp PostWakeup; aboot.cpp's gTicks counts only the ticks that fired)
