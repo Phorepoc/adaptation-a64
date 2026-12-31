@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-or-later
 //
 // a64_led.h -- the board's switch pins of the PIO that programs reach through the power HAL: the vibration motor and
-// the status LED (phhal.h EPhHalPowerVibra, EPhHalPowerLed). Included once per kernel: a64_glue.cpp (32 bit),
+// the LEDs (phhal.h EPhHalPowerVibra, EPhHalPowerLed). Included once per kernel: a64_glue.cpp (32 bit),
 // a64_dispglue.cpp (64 bit). The pins are the board's (a64_board_config.h), all active high.
 #ifndef A64_LED_H
 #define A64_LED_H
@@ -27,15 +27,29 @@ static void A64Vibra(TBool aOn)
 	A64PinSet(A64_VIBRA_PORT, A64_VIBRA_PIN, aOn);
 	}
 
-// EPhHalPowerLed: one LED of three channels that are on or off. On = those at least half as bright as the brightest one.
+// EPhHalPowerLed. The status LED has three channels that are on or off; on = those at least half as bright as the brightest one.
+// The torch is an SGM3140 (Linux drivers/leds/flash/leds-sgm3140.c): FLASH low and EN high = its steady light. FLASH high
+// is the short flash of a camera, which must be ended after a fraction of a second: never set here.
 static TInt A64LedHal(TInt aLed, TUint32 aColour)
 	{
-	if (aLed != 0)
+#ifdef A64_TORCH_EN_PORT
+	if (aLed != KPhLedStatus && aLed != KPhLedTorch)
+#else
+	if (aLed != KPhLedStatus)
+#endif
 		return KErrArgument;
 	if (aColour != KPhLedQuery)
 		{
 		if (!Kern::CurrentThreadHasCapability(ECapabilityWriteDeviceData, __PLATSEC_DIAGNOSTIC_STRING("Checked by EPhHalPowerLed")))
 			return KErrPermissionDenied;
+#ifdef A64_TORCH_EN_PORT
+		if (aLed == KPhLedTorch)
+			{
+			A64PinSet(A64_TORCH_FLASH_PORT, A64_TORCH_FLASH_PIN, EFalse);
+			A64PinSet(A64_TORCH_EN_PORT, A64_TORCH_EN_PIN, (aColour & 0xFFFFFF) != 0);
+			return 0xFFFFFF;
+			}
+#endif
 		const TInt r = (aColour >> 16) & 0xFF, g = (aColour >> 8) & 0xFF, b = aColour & 0xFF;
 		const TInt half = (Max(Max(r, g), b) + 1) / 2;
 		A64PinSet(A64_LED_RED_PORT, A64_LED_RED_PIN, r && r >= half);
