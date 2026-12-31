@@ -274,7 +274,7 @@ static inline unsigned int hweight8(u8 x) { return (unsigned int)__builtin_popco
 static inline unsigned int hweight16(u16 x) { return (unsigned int)__builtin_popcount(x); }
 static inline unsigned int hweight32(u32 x) { return (unsigned int)__builtin_popcount(x); }
 static inline unsigned long hweight_long(unsigned long x) { return (unsigned long)__builtin_popcountl(x); }
-static inline int ilog2(unsigned long x) { return x ? 31 - __builtin_clzl(x) : -1; }
+static inline int ilog2(unsigned long x) { return x ? BITS_PER_LONG - 1 - __builtin_clzl(x) : -1; }
 static inline unsigned long roundup_pow_of_two(unsigned long x) { return 1UL << fls((unsigned int)(x - 1)); }
 static inline u32 rol32(u32 w, unsigned s) { return (w << s) | (w >> (32 - s)); }
 static inline u32 ror32(u32 w, unsigned s) { return (w >> s) | (w << (32 - s)); }
