@@ -55,6 +55,13 @@
 
 #define TRANS_TIMEOUT_MS 5
 
+/* Phorepoc: a byte is on the bus for well under 100 us at 3 MHz. Look every 5 us for the first
+ * 500 us, before the wait in steps of a millisecond (a busy wait here).
+ */
+
+#define TRANS_FAST_US    5
+#define TRANS_FAST_POLLS 100
+
 /* A64 Reduced Serial Bus Registers and Bit Definitions *********************/
 
 /* RSB Control Register (A80 Page 923) */
@@ -115,6 +122,16 @@
 static int rsb_wait_trans(void)
 {
   int i;
+
+  for (i = 0; i < TRANS_FAST_POLLS; i++)
+    {
+      if ((getreg32(RSB_CTRL) & START_TRANS) == 0)
+        {
+          return OK;
+        }
+
+      up_udelay(TRANS_FAST_US);
+    }
 
   for (i = 0; i < TRANS_TIMEOUT_MS; i++)
     {
