@@ -247,8 +247,13 @@ if [ "$BOARD" = a64 ]; then
   # Bluetooth rung R1 (the port notes "Bluetooth: the decision"): the REAL serial LDD (ECOMM, d_comm.cpp, entry
   # renamed) + our UART1 PDD "Comm.A64" (src/phorepoc-arm/a64/bt/a64uart.cpp) = the RTL8723CS's HCI link
   # (one modern-GCC delta: `if (a1<0)` compares a TAny* with 0 -- an error since GCC 11; the overlay casts it)
-  sed 's/^\(\s*\)if (a1<0)\(\r\?\)$/\1if ((TInt)a1<0)\2/' "$B/drivers/ecomm/d_comm.cpp" > .variant-build/d_comm_a64.cpp
+  # (and one fault of the driver: ReceiveIsr() completes a full read while it holds its spin lock. In an interrupt RxComplete() only queues the DFC;
+  # a physical driver that delivers from a thread (the USB serial ports) got the whole completion at once, which takes the same lock again:
+  # the phone died with the first answer of 256 characters or more. Always queued now, as DrainRxBuffer() next to it is)
+  sed -e 's/^\(\s*\)if (a1<0)\(\r\?\)$/\1if ((TInt)a1<0)\2/' -e '/^\s*iRxBufCompleteIndex=p;/,/RxComplete();/s/RxComplete();/iRxCompleteDfc.Add();/' \
+    "$B/drivers/ecomm/d_comm.cpp" > .variant-build/d_comm_a64.cpp
   grep -q "if ((TInt)a1<0)" .variant-build/d_comm_a64.cpp || { echo "d_comm.cpp: the a1<0 line not found"; exit 1; }
+  [ "$(grep -c "iRxCompleteDfc.Add();" .variant-build/d_comm_a64.cpp)" = 2 ] || { echo "d_comm.cpp: the completion under the lock not found"; exit 1; }
   ccq -k .variant-build/d_comm_a64.cpp -I"$B/drivers/ecomm" -O2 -fno-function-sections \
     -fno-data-sections "${EXTRA[@]}" "${MED[@]}" -DCreateLogicalDevice=CreateLogicalDevice_ecomm \
     -DKernelModuleEntry=KernelModuleEntry_ecomm -o .variant-build/d_comm.o
